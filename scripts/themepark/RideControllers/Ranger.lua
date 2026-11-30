@@ -1,7 +1,7 @@
 -- Ride controller for CC:Tweaked. Save as startup.lua.
 -- Screens: CC monitors and Tom's Peripherals GPUs, attached directly or over wired modems.
 
-local RIDE_NAME      = "Ranger"
+local RIDE_NAME      = "The Ranger"
 local SHOW_RIDE_NAME = true
 local MODE           = "auto"   -- "auto": loop forever, "button": one cycle per press
 
