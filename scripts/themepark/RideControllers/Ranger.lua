@@ -20,13 +20,13 @@ local STEPS = {
  
   { time = 45, power = 0, status = "boarding"  },
   { time = 0.25,  power = 15, status = "operating" }, 
-  { time = 15, power = 0,  status = "operating" }, 
+  { time = 13, power = 0,  status = "operating" }, 
   { time = 0.5,  power = 15, status = "operating" }, 
-  { time = 12,  power = 0, status = "operating" },
+  { time = 11,  power = 0, status = "operating" },
   { time = 1,  power = 15, status = "operating" },
-  { time = 15,  power = 0, status = "operating" },
+  { time = 12,  power = 0, status = "operating" },
   { time = 2,  power = 15, status = "operating" },
-  { time = 15,  power = 0, status = "operating" },
+  { time = 12,  power = 0, status = "operating" },
   { time = 3,  power = 15, status = "operating" },
   { time = 15,  power = 0, status = "operating" },
 }
