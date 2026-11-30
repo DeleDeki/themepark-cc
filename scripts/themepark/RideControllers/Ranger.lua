@@ -17,10 +17,16 @@ local TOUCH_TO_START = true     -- touching a screen starts the ride (button mod
 -- time: seconds | power: 0-15 on RIDE_SIDE | status: "boarding" or "operating"
 -- extra (optional): more outputs for the step, e.g. extra = { right = 15 }
 local STEPS = {
-  { time = 20, power = 15, status = "boarding"  },
-  { time = 3,  power = 15, status = "operating" },
-  { time = 25, power = 0,  status = "operating" },
-  { time = 5,  power = 15, status = "operating" },
+ 
+  { time = 60, power = 0, status = "boarding"  },
+  { time = 1,  power = 15, status = "operating" }, 
+  { time = 5, power = 0,  status = "operating" }, 
+  { time = 1.5,  power = 15, status = "operating" }, 
+  { time = 8,  power = 0, status = "operating" },
+  { time = 2,  power = 15, status = "operating" },
+  { time = 8,  power = 0, status = "operating" },
+  { time = 6,  power = 15, status = "operating" },
+  { time = 15,  power = 15, status = "operating" },
 }
 
 local TEXT = {
