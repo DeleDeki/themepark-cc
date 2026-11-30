@@ -11,7 +11,7 @@ local BUTTON_SIDE = "right"     -- start input (button mode)
 
 local DOOR_OPEN      = 15       -- door output while boarding
 local DOOR_CLOSED    = 0        -- door output while operating
-local STOP_POWER     = 15       -- ride output while idle or stopped
+local STOP_POWER     = 0      -- ride output while idle or stopped
 local TOUCH_TO_START = false     -- touching a screen starts the ride (button mode)
 
 -- time: seconds | power: 0-15 on RIDE_SIDE | status: "boarding" or "operating"
