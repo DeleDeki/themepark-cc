@@ -1,23 +1,22 @@
 
--- Shown at the top of the monitor(s)
-local RIDE_NAME = "Tea Cups"
+local RIDE_NAME = "Ranger"
 
--- "auto"   : starts by itself and loops the sequence forever
--- "button" : waits for a button press, runs the sequence once, waits again
+-- "auto"   
+-- "button" 
 local MODE = "auto"
 
--- Sides of the computer: "top" "bottom" "left" "right" "front" "back"
+-- Sides of the computer
 local RIDE_SIDE   = "back"   -- redstone to the clutch(es)
 local DOOR_SIDE   = "left"   -- redstone to the doors / gates
 local BUTTON_SIDE = "right"  -- start button (only used in button mode)
 
--- Door signal strength. Swap the two numbers if your doors open on 0.
+-- Door signal strength. 
 local DOOR_OPEN   = 15
 local DOOR_CLOSED = 0
 
 -- The power that makes the ride stand still (15 for a Create clutch).
 -- Used while waiting for the button, and whenever the script stops.
-local STOP_POWER = 15
+local STOP_POWER = 0
 
 -- Button mode: tapping an advanced monitor also starts the ride
 local TOUCH_TO_START = true
@@ -30,28 +29,18 @@ local TEXT_RUNNING   = "RIDE OPERATING"
 local TEXT_STAY_AWAY = "Please step away"
 local TEXT_CLOSED    = "RIDE CLOSED"
 
--- THE SEQUENCE ----------------------------------------------------
---   time   = seconds this step lasts (decimals like 0.5 are fine)
---   power  = redstone strength 0-15 sent out of RIDE_SIDE
---   status = "boarding"  -> doors open, monitor says BOARD NOW
---            "operating" -> doors shut, monitor says RIDE OPERATING
---   extra  = optional, more outputs for this step, for example
---            { time = 10, power = 0, status = "operating", extra = { right = 15 } }
---            to also power a gearshift (reverse), a second clutch, lights...
---            Any extra side a step doesn't list is set to 0 during that step.
---
--- Tip: keep a short "operating" step at STOP power right after boarding,
--- so the doors are shut before the ride starts moving.
+
 local STEPS = {
-  { time = 20, power = 15, status = "boarding"  }, -- guests get on, ride stopped
-  { time = 3,  power = 15, status = "operating" }, -- doors close
-  { time = 25, power = 0,  status = "operating" }, -- ride runs
-  { time = 5,  power = 15, status = "operating" }, -- ride stops and settles
+  { time = 45, power = 0, status = "boarding"  },
+  { time = 2,  power = 15, status = "operating" }, 
+  { time = 11, power = 0,  status = "operating" }, 
+  { time = 3,  power = 15, status = "operating" }, 
+  { time = 13,  power = 0, status = "operating" },
+  { time = 5,  power = 15, status = "operating" },
+  
 }
 
-------------------------------------------------------------------
---             (no need to edit anything below here)
-------------------------------------------------------------------
+
 
 local VALID_SIDES = { top = true, bottom = true, left = true, right = true, front = true, back = true }
 local extraSides = {}  -- every side used by any step's "extra"
