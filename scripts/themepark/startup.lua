@@ -1,21 +1,3 @@
---[[
-  RIDE CONTROLLER for CC:Tweaked
-  ------------------------------
-  Save this file as  startup.lua  on the ride's computer.
-  The computer runs it on every boot, so after a chunk unloads and loads
-  again (or the server restarts) the ride simply starts its sequence over.
-
-  Create clutch reminder:
-    redstone ON  (power 15) = clutch disengaged = ride STOPS
-    redstone OFF (power 0)  = clutch engaged    = ride SPINS
-
-  Hold Ctrl+T on the computer to stop the script so you can edit it,
-  then type  reboot  to start it again.
-]]
-
-------------------------------------------------------------------
---                          SETTINGS
-------------------------------------------------------------------
 
 -- Shown at the top of the monitor(s)
 local RIDE_NAME = "Tea Cups"
