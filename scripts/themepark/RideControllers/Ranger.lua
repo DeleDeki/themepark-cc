@@ -1,7 +1,7 @@
 -- Ride controller for CC:Tweaked. Save as startup.lua.
 -- Screens: CC monitors and Tom's Peripherals GPUs, attached directly or over wired modems.
 
-local RIDE_NAME      = "Tea Cups"
+local RIDE_NAME      = "Ranger"
 local SHOW_RIDE_NAME = true
 local MODE           = "auto"   -- "auto": loop forever, "button": one cycle per press
 
@@ -12,7 +12,7 @@ local BUTTON_SIDE = "right"     -- start input (button mode)
 local DOOR_OPEN      = 15       -- door output while boarding
 local DOOR_CLOSED    = 0        -- door output while operating
 local STOP_POWER     = 15       -- ride output while idle or stopped
-local TOUCH_TO_START = true     -- touching a screen starts the ride (button mode)
+local TOUCH_TO_START = false     -- touching a screen starts the ride (button mode)
 
 -- time: seconds | power: 0-15 on RIDE_SIDE | status: "boarding" or "operating"
 -- extra (optional): more outputs for the step, e.g. extra = { right = 15 }
