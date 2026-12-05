@@ -9,7 +9,7 @@ local cast = { host }
 local LOOP_WHILE_ON = true  -- true = keep repeating while the signal stays on (lever)
 local RESET_AFTER = true     -- put everyone back home afterwards
 
--
+
 
 local sequences = {
 
