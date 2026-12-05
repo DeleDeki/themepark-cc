@@ -41,26 +41,17 @@ local RESET_AFTER = true     -- put everyone back home afterwards
 
 local sequences = {
 
-  -- Plays when redstone turns on at the BACK of the computer
   back = function()
-     function() host:pose("play1", 0.4) end,
-     function() host:pose("play2", 0.4) end,
-     function() host:pose("play1", 0.4) end,
-     function() host:pose("play2", 0.4) end,
-     function() host:pose("play1", 0.4) end,
-     function() host:pose("play2", 0.4) end,
-     function() host:pose("play1", 0.4) end,
-     function() host:pose("play2", 0.4) end,
-     function() host:pose("bow", 0.5) end,
-
-   
+    host:pose("play1", 0.4)
+    host:pose("play2", 0.4)
+    host:pose("play1", 0.4)
+    host:pose("play2", 0.4)
+    host:pose("play1", 0.4)
+    host:pose("play2", 0.4)
+    host:pose("play1", 0.4)
+    host:pose("play2", 0.4)
+    host:pose("bow", 0.5)
   end,
-
-  -- More sides = more scenes:
-  -- left = function()
-  --   host:pose("point", 0.3)
-  --   host:talk(2)
-  -- end,
 }
 
 -------------------------------------------------------------------------------
