@@ -71,6 +71,7 @@ local FONT_HEIGHT = (FONT == "ascii" or FONT == "ascii_sga") and 8 or 16
 local STRIPE_DARK = 0x111111
 
 local extraSides, displays = {}, {}
+local musicStatus = "off"
 local boardTotal, prevStatus, lastTerm = 1, nil, nil
 
 local function fail(msg) error(msg, 0) end
@@ -412,7 +413,7 @@ end
 
 local MUSIC_EVENT = "ride_music"
 local MUSIC_CHUNK = 16 * 1024   -- DFPWM bytes per speaker call (~2.7 s of audio)
-local musicData, musicStatus = nil, "off"
+local musicData = nil
 local speaker, speakerName = nil, nil
 
 local function findSpeaker()
