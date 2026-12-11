@@ -2,7 +2,7 @@
 -- local SOURCE = "song.dfpwm"
 local SOURCE = "https://github.com/DeleDeki/themepark-cc/raw/refs/heads/main/music/themeParkMusic/Blue%20Thunder.dfpwm"
 local VOLUME = 3 -- 0 to 3
-local DELAY = 10 -- seconds to wait before the song starts (decimals work, e.g. 2.5)
+local DELAY = 15 -- seconds to wait before the song starts (decimals work, e.g. 2.5)
 
 local dfpwm = require("cc.audio.dfpwm")
 local speaker = peripheral.find("speaker")
