@@ -54,6 +54,9 @@ local MUSIC_URL      = "https://github.com/DeleDeki/themepark-cc/raw/refs/heads/
 local MUSIC_CACHE    = "ranger_music.dfpwm"  -- disk copy used if GitHub is unreachable ("" = off)
 local SPEAKER_SIDE   = "top"    -- speaker on top of the computer; falls back to any speaker found
 local MUSIC_VOLUME   = 3        -- 0.0-3.0
+-- Shift the music against the ride, in seconds. Positive: skip the start of the
+-- track so the drop comes earlier. Negative: start the music later.
+local MUSIC_OFFSET   = 2.5
 
 local GPU_RESOLUTION = 32       -- pixels per monitor block, 16-64
 local FONT           = "ascii"  -- "ascii", "unicode_page_00" (thin), "ascii_sga" (enchanting table)
@@ -104,6 +107,7 @@ local function validate()
   if type(MUSIC_VOLUME) ~= "number" or MUSIC_VOLUME < 0 or MUSIC_VOLUME > 3 then
     fail("MUSIC_VOLUME: must be 0-3")
   end
+  if type(MUSIC_OFFSET) ~= "number" then fail("MUSIC_OFFSET: must be a number") end
   if type(FPS) ~= "number" or FPS <= 0 then fail("FPS: must be more than 0") end
   if type(GPU_RESOLUTION) ~= "number" or GPU_RESOLUTION < 16 or GPU_RESOLUTION > 64 then
     fail("GPU_RESOLUTION: must be 16-64")
@@ -476,6 +480,7 @@ end
 -- song always begins with the boarding phase and drift is reset each cycle.
 local function musicLoop()
   local pos, pending, decode, playing = 1, nil, nil, false
+  local delayTimer = nil
 
   local function feed()
     while playing and speaker do
@@ -494,12 +499,22 @@ local function musicLoop()
     local ev, a = os.pullEvent()
     if ev == MUSIC_EVENT then
       if speaker then pcall(speaker.stop) end
-      playing, pending = false, nil
+      playing, pending, delayTimer = false, nil, nil
       if a == "start" and musicData then
-        pos, decode, playing = 1, require("cc.audio.dfpwm").make_decoder(), true
-        local ok = pcall(feed)
-        if not ok then playing = false end
+        pos, decode = 1, require("cc.audio.dfpwm").make_decoder()
+        if MUSIC_OFFSET > 0 then pos = 1 + math.floor(MUSIC_OFFSET * 6000) end
+        if MUSIC_OFFSET < 0 then
+          delayTimer = os.startTimer(-MUSIC_OFFSET)
+        else
+          playing = true
+          local ok = pcall(feed)
+          if not ok then playing = false end
+        end
       end
+    elseif ev == "timer" and a == delayTimer then
+      delayTimer, playing = nil, true
+      local ok = pcall(feed)
+      if not ok then playing = false end
     elseif ev == "speaker_audio_empty" and a == speakerName and playing then
       local ok = pcall(feed)
       if not ok then playing = false end
