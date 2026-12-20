@@ -1,7 +1,7 @@
 local IMAGE      = "image.png"   
 local AUDIO      = "audio.dfpwm"  
 local VOLUME     = 1.0                 
-local RESOLUTION = 64                 
+local RESOLUTION = 64               
 local BACKGROUND = 0xFF000000          
 
 
@@ -35,8 +35,10 @@ local function run()
     local gpu = peripheral.find("tm_gpu")
     if not gpu then error("No GPU found", 0) end
 
-    gpu.refreshSize()
     if RESOLUTION then gpu.setSize(RESOLUTION) end
+    gpu.refreshSize()
+    sleep(0.1)
+    gpu.refreshSize()
     local W, H = gpu.getSize()
 
     local img = loadImage(gpu)
@@ -53,7 +55,7 @@ local function run()
             gpu.fill(BACKGROUND)
             gpu.drawImage(x, y, ref)
             gpu.sync()
-            sleep(5) 
+            sleep(5) -- redraw now and then in case the screen chunk reloaded
         end
     end
 
@@ -61,7 +63,7 @@ local function run()
         if not AUDIO or #speakers == 0 then
             while true do os.pullEvent("never") end
         end
-        readFile(AUDIO) 
+        readFile(AUDIO) -- fail early if missing
         log("Looping " .. AUDIO .. " on " .. #speakers .. " speaker(s)")
         while true do
             local decoder = dfpwm.make_decoder()
@@ -80,7 +82,7 @@ local function run()
         end
     end
 
-    
+    -- restart if a peripheral is added/removed so we pick up the new setup
     local function watchTask()
         os.pullEvent("peripheral_detach")
         error("Peripheral removed", 0)
