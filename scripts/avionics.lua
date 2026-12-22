@@ -64,7 +64,9 @@ local PITCH_SIGN = -1
 local BANK_ZERO_DEG = 0
 local PITCH_ZERO_DEG = 0
 
-local PITCH_DEGREES_PER_ROW = 10
+-- nil = automatic (fits about +/-30 deg on screen, = 10 on a 1-block monitor).
+-- Set a number to force degrees per row.
+local PITCH_DEGREES_PER_ROW = nil
 
 
 -- =========================================================
@@ -297,7 +299,22 @@ end
 -- MONITOR
 -- =========================================================
 
-monitor.setTextScale(0.5)
+-- 0.5 is the smallest text scale (most characters / most detail).
+local MONITOR_TEXT_SCALE = 0.5
+
+-- Monitors at least this many characters wide get the wide layout:
+--
+--   SPEED TAPE | ARTIFICIAL HORIZON | ALTITUDE TAPE
+--
+-- Narrower monitors keep the original compact layout.
+-- At text scale 0.5: 1 block = 15 wide, 2 blocks = 39, 3 blocks = 64.
+local WIDE_LAYOUT_MIN_WIDTH = 30
+
+-- How many units one row of each tape represents.
+local SPEED_TAPE_STEP = 2
+local ALTITUDE_TAPE_STEP = 5
+
+monitor.setTextScale(MONITOR_TEXT_SCALE)
 monitor.setCursorBlink(false)
 
 local width, height =
@@ -877,6 +894,133 @@ end
 
 
 -- =========================================================
+-- LAYOUT
+-- =========================================================
+--
+-- Recomputed whenever the monitor size changes, so you can
+-- add/remove monitor blocks without restarting.
+-- =========================================================
+
+local layout = nil
+
+
+local function computeLayout()
+
+    width, height =
+        monitor.getSize()
+
+    local L = {
+        width = width,
+        height = height
+    }
+
+    L.wide =
+        width >= WIDE_LAYOUT_MIN_WIDTH
+        and
+        height >= 6
+
+    if L.wide then
+
+        L.tapeWidth =
+            clamp(
+                math.floor(width * 0.15),
+                7,
+                12
+            )
+
+        -- Horizon sits between the two tapes
+        L.hx1 = L.tapeWidth + 1
+        L.hx2 = width - L.tapeWidth
+        L.hy1 = 2
+        L.hy2 = height - 1
+
+        L.bankRow = 1
+        L.warningRow = L.hy1 + 1
+
+    else
+
+        -- Original 1-block layout
+        L.hx1 = 1
+        L.hx2 = width
+        L.hy1 = 3
+        L.hy2 = height - 2
+
+        L.bankRow = 2
+        L.warningRow = 2
+
+    end
+
+
+    local horizonRows =
+        L.hy2 - L.hy1 + 1
+
+    -- Auto: about +/-30 degrees of pitch fits on screen.
+    -- On a 1-block monitor this works out to 10, as before.
+    L.pitchPerRow =
+        PITCH_DEGREES_PER_ROW
+        or
+        clamp(
+            60 / math.max(horizonRows, 1),
+            1,
+            10
+        )
+
+    layout = L
+
+    monitor.setBackgroundColor(colors.black)
+    monitor.clear()
+
+end
+
+
+local function padLeft(text, n)
+
+    if #text >= n then
+        return string.sub(text, #text - n + 1)
+    end
+
+    return string.rep(" ", n - #text) .. text
+
+end
+
+
+local function padRight(text, n)
+
+    if #text >= n then
+        return string.sub(text, 1, n)
+    end
+
+    return text .. string.rep(" ", n - #text)
+
+end
+
+
+local function writeCenterSpan(
+    x1,
+    x2,
+    y,
+    text,
+    fg,
+    bg
+)
+
+    local spanWidth =
+        x2 - x1 + 1
+
+    text =
+        string.sub(text, 1, spanWidth)
+
+    local x =
+        x1
+        +
+        math.floor((spanWidth - #text) / 2)
+
+    writeAt(x, y, text, fg, bg)
+
+end
+
+
+-- =========================================================
 -- ARTIFICIAL HORIZON
 -- =========================================================
 
@@ -898,15 +1042,20 @@ local function drawHorizon(
     pitch
 )
 
-    local top =
-        3
+    local x1 = layout.hx1
+    local x2 = layout.hx2
+    local top = layout.hy1
+    local bottom = layout.hy2
 
-    local bottom =
-        height - 2
+    local regionWidth =
+        x2 - x1 + 1
+
+    local perRow =
+        layout.pitchPerRow
 
 
     local centerX =
-        (width + 1) / 2
+        (x1 + x2) / 2
 
     local centerY =
         (top + bottom) / 2
@@ -932,7 +1081,59 @@ local function drawHorizon(
     local pitchOffset =
         pitch
         /
-        PITCH_DEGREES_PER_ROW
+        perRow
+
+
+    -- Ladder rungs grow with the horizon width.
+    -- On a 15-wide monitor these are 2 / 3 / 4 like before.
+    local rungs = {}
+
+    for _, angle in ipairs(ladderAngles) do
+
+        local k =
+            math.abs(angle) / 10
+
+        table.insert(
+            rungs,
+            {
+                angle = angle,
+                half = math.max(
+                    k + 1,
+                    round(regionWidth * (0.06 + 0.04 * k))
+                ),
+                label = tostring(math.abs(angle))
+            }
+        )
+
+    end
+
+
+    local showLabels =
+        regionWidth >= 25
+
+
+    local skyBlit =
+        colors.toBlit(colors.lightBlue)
+
+    local groundBlit =
+        colors.toBlit(colors.brown)
+
+    local whiteBlit =
+        colors.toBlit(colors.white)
+
+
+    local function horizonAt(x)
+
+        return
+            centerY
+            +
+            pitchOffset
+            +
+            slope
+            *
+            (x - centerX)
+
+    end
 
 
     for y = top, bottom do
@@ -942,95 +1143,40 @@ local function drawHorizon(
         local bg = {}
 
 
-        for x = 1, width do
+        for x = x1, x2 do
+
+            local i =
+                x - x1 + 1
 
             local horizonY =
-                centerY
-                +
-                pitchOffset
-                +
-                slope
-                *
-                (x - centerX)
+                horizonAt(x)
 
 
             if y < horizonY then
-
-                bg[x] =
-                    colors.toBlit(
-                        colors.lightBlue
-                    )
-
+                bg[i] = skyBlit
             else
-
-                bg[x] =
-                    colors.toBlit(
-                        colors.brown
-                    )
-
+                bg[i] = groundBlit
             end
 
-
-            chars[x] =
-                " "
-
-            fg[x] =
-                colors.toBlit(
-                    colors.white
-                )
+            chars[i] = " "
+            fg[i] = whiteBlit
 
 
-            for _, ladderAngle in ipairs(
-                ladderAngles
-            ) do
+            for _, rung in ipairs(rungs) do
 
                 local ladderY =
                     horizonY
                     -
-                    (
-                        ladderAngle
-                        /
-                        PITCH_DEGREES_PER_ROW
-                    )
-
-
-                local halfWidth =
-                    2
-
-
-                if math.abs(
-                    ladderAngle
-                ) == 20 then
-
-                    halfWidth =
-                        3
-
-                elseif math.abs(
-                    ladderAngle
-                ) == 30 then
-
-                    halfWidth =
-                        4
-
-                end
-
+                    rung.angle / perRow
 
                 if
-                    math.abs(
-                        x - centerX
-                    )
-                    <= halfWidth
-
+                    math.abs(x - centerX) <= rung.half
                     and
-
-                    math.abs(
-                        y - ladderY
-                    )
-                    < 0.30
+                    round(ladderY) == y
                 then
 
-                    chars[x] =
-                        ladderAngle > 0
+                    chars[i] =
+                        rung.angle > 0
                         and "="
                         or "-"
 
@@ -1039,15 +1185,65 @@ local function drawHorizon(
             end
 
 
-            if
-                math.abs(
-                    y - horizonY
-                )
-                < 0.40
-            then
+            -- Always lands on exactly one row per column,
+            -- so the line never vanishes between rows
+            if round(horizonY) == y then
+                chars[i] = "-"
+            end
 
-                chars[x] =
-                    "-"
+        end
+
+
+        -- Pitch numbers next to the rungs (wide screens only)
+        if showLabels then
+
+            for _, rung in ipairs(rungs) do
+
+                do
+
+                    local labelX =
+                        round(centerX + rung.half + 2)
+
+                    local labelMid =
+                        labelX + (#rung.label - 1) / 2
+
+                    local labelY =
+                        round(
+                            horizonAt(labelMid)
+                            -
+                            rung.angle / perRow
+                        )
+
+                    local first =
+                        labelX - x1 + 1
+
+                    local last =
+                        first + #rung.label - 1
+
+                    -- Only draw on clear sky/ground (no overlaps)
+                    local free =
+                        labelY == y
+                        and
+                        first >= 2
+                        and
+                        last <= regionWidth - 1
+
+                    if free then
+                        for i = first - 1, last + 1 do
+                            if chars[i] ~= " " then
+                                free = false
+                            end
+                        end
+                    end
+
+                    if free then
+                        for c = 1, #rung.label do
+                            chars[first + c - 1] =
+                                string.sub(rung.label, c, c)
+                        end
+                    end
+
+                end
 
             end
 
@@ -1055,7 +1251,7 @@ local function drawHorizon(
 
 
         monitor.setCursorPos(
-            1,
+            x1,
             y
         )
 
@@ -1069,25 +1265,23 @@ local function drawHorizon(
     end
 
 
-    local marker =
-        "--+--"
-
-
-    local markerX =
-        math.floor(
-            (width - #marker) / 2
-        ) + 1
-
-
-    local aircraftY =
-        round(
-            centerY
+    -- Aircraft symbol, wider on wider screens
+    local wing =
+        clamp(
+            math.floor(regionWidth * 0.12),
+            2,
+            8
         )
+
+    local marker =
+        string.rep("-", wing)
+        .. "+" ..
+        string.rep("-", wing)
 
 
     writeAt(
-        markerX,
-        aircraftY,
+        round(centerX - wing),
+        round(centerY),
         marker,
         colors.yellow,
         colors.black
@@ -1102,14 +1296,42 @@ end
 
 local function drawBankScale(bank)
 
-    clearRow(
-        2,
+    local x1 = layout.hx1
+    local x2 = layout.hx2
+    local y = layout.bankRow
+
+    local spanWidth =
+        x2 - x1 + 1
+
+
+    writeAt(
+        x1,
+        y,
+        string.rep(" ", spanWidth),
+        colors.white,
         colors.black
     )
 
 
     local scaleLimit =
         60
+
+
+    local function scaleX(angle)
+
+        return clamp(
+            round(
+                x1
+                +
+                ((angle + scaleLimit) / (scaleLimit * 2))
+                *
+                (spanWidth - 1)
+            ),
+            x1,
+            x2
+        )
+
+    end
 
 
     local ticks = {
@@ -1131,45 +1353,11 @@ local function drawBankScale(bank)
     }
 
 
-    for _, tick in ipairs(
-        ticks
-    ) do
-
-        local x =
-            round(
-                1
-                +
-                (
-                    (
-                        tick[1]
-                        +
-                        scaleLimit
-                    )
-                    /
-                    (
-                        scaleLimit
-                        *
-                        2
-                    )
-                )
-                *
-                (
-                    width - 1
-                )
-            )
-
-
-        x =
-            clamp(
-                x,
-                1,
-                width
-            )
-
+    for _, tick in ipairs(ticks) do
 
         writeAt(
-            x,
-            2,
+            scaleX(tick[1]),
+            y,
             tick[2],
             colors.white,
             colors.black
@@ -1178,53 +1366,115 @@ local function drawBankScale(bank)
     end
 
 
-    local pointerBank =
-        clamp(
-            bank,
-            -scaleLimit,
-            scaleLimit
-        )
-
-
-    local pointerX =
-        round(
-            1
-            +
-            (
-                (
-                    pointerBank
-                    +
-                    scaleLimit
-                )
-                /
-                (
-                    scaleLimit
-                    *
-                    2
-                )
-            )
-            *
-            (
-                width - 1
-            )
-        )
-
-
-    pointerX =
-        clamp(
-            pointerX,
-            1,
-            width
-        )
-
-
     writeAt(
-        pointerX,
-        2,
+        scaleX(
+            clamp(
+                bank,
+                -scaleLimit,
+                scaleLimit
+            )
+        ),
+        y,
         "^",
         colors.yellow,
         colors.black
     )
+
+end
+
+
+-- =========================================================
+-- TAPES (wide layout)
+-- =========================================================
+--
+-- side = "left"  -> numbers right-aligned, pointer ">"
+-- side = "right" -> numbers left-aligned,  pointer "<"
+--
+-- bandColor(v) may return a background color for that value
+-- (red overspeed band, brown below the runway, ...).
+-- =========================================================
+
+local function drawTape(
+    x1,
+    x2,
+    y1,
+    y2,
+    value,
+    step,
+    side,
+    minValue,
+    bandColor
+)
+
+    local tapeWidth =
+        x2 - x1 + 1
+
+    local centerY =
+        round((y1 + y2) / 2)
+
+    local base =
+        round(value / step) * step
+
+
+    for y = y1, y2 do
+
+        local text
+        local fg
+        local bg
+
+
+        if y == centerY then
+
+            local s =
+                tostring(round(value))
+
+            if side == "left" then
+                text = padLeft(s, tapeWidth - 1) .. ">"
+            else
+                text = "<" .. padRight(s, tapeWidth - 1)
+            end
+
+            fg = colors.yellow
+            bg = colors.black
+
+        else
+
+            local v =
+                base
+                +
+                (centerY - y) * step
+
+            local s =
+                ""
+
+            if not minValue or v >= minValue then
+                s = tostring(v)
+            end
+
+            local band =
+                bandColor and bandColor(v)
+
+            bg = band or colors.gray
+            fg = band and colors.white or colors.lightGray
+
+            if side == "left" then
+                text = padLeft(s, tapeWidth - 2) .. " -"
+            else
+                text = "- " .. padRight(s, tapeWidth - 2)
+            end
+
+        end
+
+
+        writeAt(
+            x1,
+            y,
+            text,
+            fg,
+            bg
+        )
+
+    end
 
 end
 
@@ -2281,182 +2531,12 @@ end
 -- DISPLAY
 -- =========================================================
 
-local function drawDisplay()
-
-    local data =
-        getFlightData()
-
-
-    local thrust =
-        decodeThrust(
-            getRawThrust()
-        )
-
-
-    local state =
-        updateWarnings(
-            data,
-            thrust
-        )
-
-
-    -- Artificial horizon
-    drawHorizon(
-        data.bank,
-        data.pitch
-    )
-
-
-    -- Bank scale
-    drawBankScale(
-        data.bank
-    )
-
-
-    -- =====================================================
-    -- SPEED + ALTITUDE
-    -- =====================================================
-
-    local speedNumber =
-        tostring(
-            round(
-                data.speed
-            )
-        )
-
-
-    local altitudeNumber =
-        tostring(
-            round(
-                data.altitude
-            )
-        )
-
-
-    drawPairRow(
-
-        1,
-
-        "SPD "
-        ..
-        speedNumber,
-
-        "ALT "
-        ..
-        altitudeNumber,
-
-        "S"
-        ..
-        speedNumber,
-
-        "A"
-        ..
-        altitudeNumber
-
-    )
-
-
-    -- =====================================================
-    -- AGL + VERTICAL SPEED
-    -- =====================================================
-
-    local aglText
-    local compactAGL
-
-
-    if state.agl then
-
-        aglText =
-            "AGL "
-            ..
-            tostring(
-                round(
-                    state.agl
-                )
-            )
-
-
-        compactAGL =
-            "G"
-            ..
-            tostring(
-                round(
-                    state.agl
-                )
-            )
-
-    else
-
-        aglText =
-            "AGL --"
-
-        compactAGL =
-            "G--"
-
-    end
-
-
-    local vsNumber =
-        string.format(
-            "%+.1f",
-            data.verticalSpeed
-        )
-
-
-    drawPairRow(
-
-        height - 1,
-
-        aglText,
-
-        "VS "
-        ..
-        vsNumber,
-
-        compactAGL,
-
-        "V"
-        ..
-        vsNumber
-
-    )
-
-
-    -- =====================================================
-    -- BANK / PITCH / RAW THRUST
-    -- =====================================================
-
-    clearRow(
-        height,
-        colors.black
-    )
-
-
-    local bottomText =
-        string.format(
-
-            "B%+.0f P%+.0f T%d",
-
-            data.bank,
-
-            data.pitch,
-
-            thrust.raw
-
-        )
-
-
-    writeCenter(
-        height,
-        bottomText,
-        colors.white,
-        colors.black
-    )
-
-
-    -- =====================================================
-    -- WARNING TEXT
-    -- =====================================================
+local function drawWarning(
+    x1,
+    x2,
+    y,
+    framed
+)
 
     if
         warningText
@@ -2466,18 +2546,38 @@ local function drawDisplay()
         warningUntil
     then
 
-        clearRow(
-            2,
-            colors.black
-        )
+        if framed then
 
+            -- Wide layout: solid colored banner over the horizon
+            local textColor =
+                warningColor == colors.red
+                and colors.white
+                or colors.black
 
-        writeCenter(
-            2,
-            warningText,
-            warningColor,
-            colors.black
-        )
+            writeCenterSpan(
+                x1,
+                x2,
+                y,
+                "  " .. warningText .. "  ",
+                textColor,
+                warningColor
+            )
+
+        else
+
+            clearRow(
+                y,
+                colors.black
+            )
+
+            writeCenter(
+                y,
+                warningText,
+                warningColor,
+                colors.black
+            )
+
+        end
 
     else
 
@@ -2489,20 +2589,282 @@ local function drawDisplay()
 end
 
 
+local function drawCompact(
+    data,
+    thrust,
+    state
+)
+
+    drawHorizon(
+        data.bank,
+        data.pitch
+    )
+
+    drawBankScale(
+        data.bank
+    )
+
+
+    -- SPEED + ALTITUDE
+    local speedNumber =
+        tostring(round(data.speed))
+
+    local altitudeNumber =
+        tostring(round(data.altitude))
+
+    drawPairRow(
+        1,
+        "SPD " .. speedNumber,
+        "ALT " .. altitudeNumber,
+        "S" .. speedNumber,
+        "A" .. altitudeNumber
+    )
+
+
+    -- AGL + VERTICAL SPEED
+    local aglText
+    local compactAGL
+
+    if state.agl then
+        aglText = "AGL " .. tostring(round(state.agl))
+        compactAGL = "G" .. tostring(round(state.agl))
+    else
+        aglText = "AGL --"
+        compactAGL = "G--"
+    end
+
+    local vsNumber =
+        string.format("%+.1f", data.verticalSpeed)
+
+    drawPairRow(
+        height - 1,
+        aglText,
+        "VS " .. vsNumber,
+        compactAGL,
+        "V" .. vsNumber
+    )
+
+
+    -- BANK / PITCH / RAW THRUST
+    clearRow(
+        height,
+        colors.black
+    )
+
+    writeCenter(
+        height,
+        string.format(
+            "B%+.0f P%+.0f T%d",
+            data.bank,
+            data.pitch,
+            thrust.raw
+        ),
+        colors.white,
+        colors.black
+    )
+
+
+    drawWarning(
+        1,
+        width,
+        layout.warningRow,
+        false
+    )
+
+end
+
+
+local function drawWide(
+    data,
+    thrust,
+    state
+)
+
+    local tapeWidth =
+        layout.tapeWidth
+
+
+    drawHorizon(
+        data.bank,
+        data.pitch
+    )
+
+
+    -- SPEED TAPE (left), red band at overspeed
+    drawTape(
+        1,
+        tapeWidth,
+        layout.hy1,
+        layout.hy2,
+        data.speed,
+        SPEED_TAPE_STEP,
+        "left",
+        0,
+        function(v)
+            if v >= OVERSPEED_SPEED then
+                return colors.red
+            end
+        end
+    )
+
+
+    -- ALTITUDE TAPE (right), brown band below runway
+    local airport =
+        state.insideAirport
+        and AIRPORTS[state.airportName]
+
+    drawTape(
+        width - tapeWidth + 1,
+        width,
+        layout.hy1,
+        layout.hy2,
+        data.altitude,
+        ALTITUDE_TAPE_STEP,
+        "right",
+        nil,
+        function(v)
+            if airport and v <= airport.elevation then
+                return colors.brown
+            end
+        end
+    )
+
+
+    -- TOP ROW: labels + bank scale
+    clearRow(
+        1,
+        colors.black
+    )
+
+    writeCenterSpan(1, tapeWidth, 1, "SPD", colors.lightGray, colors.black)
+    writeCenterSpan(width - tapeWidth + 1, width, 1, "ALT", colors.lightGray, colors.black)
+
+    drawBankScale(
+        data.bank
+    )
+
+
+    -- BOTTOM ROW: thrust | bank/pitch/VS | AGL
+    clearRow(
+        height,
+        colors.black
+    )
+
+    local thrustText =
+        thrust.off
+        and "THR OFF"
+        or ("THR " .. thrust.raw)
+
+    writeAt(
+        1,
+        height,
+        thrustText,
+        thrust.off and colors.red or colors.white,
+        colors.black
+    )
+
+
+    local aglText =
+        state.agl
+        and ("AGL " .. tostring(round(state.agl)))
+        or "AGL --"
+
+    writeAt(
+        width - #aglText + 1,
+        height,
+        aglText,
+        colors.white,
+        colors.black
+    )
+
+
+    local centerText =
+        string.format(
+            "B%+.0f  P%+.0f  VS %+.1f",
+            data.bank,
+            data.pitch,
+            data.verticalSpeed
+        )
+
+    if
+        state.insideAirport
+        and
+        #centerText + #state.airportName + 2
+        <=
+        layout.hx2 - layout.hx1 + 1
+    then
+        centerText =
+            centerText .. "  " .. state.airportName
+    end
+
+    writeCenterSpan(
+        layout.hx1,
+        layout.hx2,
+        height,
+        centerText,
+        colors.white,
+        colors.black
+    )
+
+
+    drawWarning(
+        layout.hx1,
+        layout.hx2,
+        layout.warningRow,
+        true
+    )
+
+end
+
+
+local function drawDisplay()
+
+    local data =
+        getFlightData()
+
+    local thrust =
+        decodeThrust(
+            getRawThrust()
+        )
+
+    local state =
+        updateWarnings(
+            data,
+            thrust
+        )
+
+
+    if layout.wide then
+        drawWide(data, thrust, state)
+    else
+        drawCompact(data, thrust, state)
+    end
+
+end
+
+
 -- =========================================================
 -- MAIN LOOPS
 -- =========================================================
 
 local function displayLoop()
 
-    monitor.setBackgroundColor(
-        colors.black
-    )
-
-    monitor.clear()
+    computeLayout()
 
 
     while true do
+
+        local w, h =
+            monitor.getSize()
+
+        -- Monitor grew/shrank (blocks added or removed)
+        if
+            w ~= layout.width
+            or
+            h ~= layout.height
+        then
+            computeLayout()
+        end
 
         drawDisplay()
 
