@@ -1,5 +1,3 @@
-
-
 local dfpwm = require("cc.audio.dfpwm")
 local aeroApi = aero or aerodynamics
 
@@ -71,7 +69,7 @@ local TERRAIN = {
     PREDICTIVE = true,
     LOOKAHEAD = 20,            
     STEP = 0.5,
-    CAUTION_TIME = 20,         )
+    CAUTION_TIME = 20,
     CAUTION_CLEARANCE = 10,    
     WARNING_TIME = 8,          
     WARNING_CLEARANCE = 4,
@@ -347,7 +345,6 @@ local function runwayIdent(course)
 end
 
 
--
 
 local soundQueue = {}
 local currentlyPlaying = nil
