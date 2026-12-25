@@ -1424,7 +1424,11 @@ local L = {}
 local gl = nil
 local glW, glH = 0, 0
 
-local function computeLayout()
+-- Most functions live in one table: CC's Lua counts every
+-- top-level local against each function's 200-local limit.
+local hud = {}
+
+function hud.computeLayout()
     local w, h = gpu.getSize()
     gfx.W, gfx.H = w, h
 
@@ -1502,7 +1506,7 @@ local cam = {}
 local NEAR = 0.3
 local glDepth = 200
 
-local function buildCamera(pos, hdg, pitch, bank)
+function hud.buildCamera(pos, hdg, pitch, bank)
     local h, p, b = rad(hdg), rad(pitch), rad(bank)
     local ch, sh = cos(h), sin(h)
     local cp, sp = cos(p), sin(p)
@@ -1526,39 +1530,39 @@ local function buildCamera(pos, hdg, pitch, bank)
     cam.f, cam.cx, cam.cy = L.f, L.cx, L.cy
 end
 
-local function toCam(x, y, z)
+function hud.toCam(x, y, z)
     local dx, dy, dz = x - cam.px, y - cam.py, z - cam.pz
     return dx * cam.rx + dy * cam.ry + dz * cam.rz,
            dx * cam.ux + dy * cam.uy + dz * cam.uz,
            dx * cam.fx + dy * cam.fy + dz * cam.fz
 end
 
-local function project(x, y, z)
+function hud.project(x, y, z)
     return cam.cx + cam.f * x / z, cam.cy - cam.f * y / z
 end
 
 -- World direction -> screen (points at infinity), nil if behind.
-local function projectDir(dx, dy, dz)
+function hud.projectDir(dx, dy, dz)
     local z = dx * cam.fx + dy * cam.fy + dz * cam.fz
     if z <= 1e-3 then
         return nil
     end
     local x = dx * cam.rx + dy * cam.ry + dz * cam.rz
     local y = dx * cam.ux + dy * cam.uy + dz * cam.uz
-    return project(x, y, z)
+    return hud.project(x, y, z)
 end
 
-local function worldToScreen(x, y, z)
-    local cx, cy, cz = toCam(x, y, z)
+function hud.worldToScreen(x, y, z)
+    local cx, cy, cz = hud.toCam(x, y, z)
     if cz < NEAR then
         return nil
     end
-    local sx, sy = project(cx, cy, cz)
+    local sx, sy = hud.project(cx, cy, cz)
     return sx, sy, cz
 end
 
 -- Keep the part of polygon pts {x,y,...} where a*x + b*y + c >= 0.
-local function clipHalf(pts, a, b, c)
+function hud.clipHalf(pts, a, b, c)
     local out = {}
     local n = #pts
     if n < 6 then
@@ -1587,7 +1591,7 @@ local function clipHalf(pts, a, b, c)
     return out
 end
 
-local function clipToView(pts)
+function hud.clipToView(pts)
     local W, H = glW, glH
     local inside = true
     for i = 1, #pts, 2 do
@@ -1600,14 +1604,14 @@ local function clipToView(pts)
     if inside then
         return pts
     end
-    pts = clipHalf(pts, 1, 0, 0)
-    pts = clipHalf(pts, -1, 0, W)
-    pts = clipHalf(pts, 0, 1, 0)
-    pts = clipHalf(pts, 0, -1, H)
+    pts = hud.clipHalf(pts, 1, 0, 0)
+    pts = hud.clipHalf(pts, -1, 0, W)
+    pts = hud.clipHalf(pts, 0, 1, 0)
+    pts = hud.clipHalf(pts, 0, -1, H)
     return pts
 end
 
-local function emitTri(x1, y1, x2, y2, x3, y3, z, kx, ky)
+function hud.emitTri(x1, y1, x2, y2, x3, y3, z, kx, ky)
     local cr = (x2 - x1) * (y3 - y1) - (y2 - y1) * (x3 - x1)
     if cr > 0 then
         x2, y2, x3, y3 = x3, y3, x2, y2
@@ -1620,7 +1624,7 @@ local function emitTri(x1, y1, x2, y2, x3, y3, z, kx, ky)
 end
 
 -- Screen-space polygon (already in view) -> GPU.
-local function emitPoly(pts, col)
+function hud.emitPoly(pts, col)
     local n = #pts / 2
     if n < 3 then
         return
@@ -1630,15 +1634,15 @@ local function emitPoly(pts, col)
     local kx, ky = 2 / glW, 2 / glH
     gl.glColor(col[1], col[2], col[3])
     for i = 2, n - 1 do
-        emitTri(pts[1], pts[2], pts[2 * i - 1], pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], z, kx, ky)
+        hud.emitTri(pts[1], pts[2], pts[2 * i - 1], pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], z, kx, ky)
     end
 end
 
 -- World polygon {x,y,z, x,y,z, ...} -> near clip -> project -> view clip -> GPU.
-local function poly3D(world, col)
+function hud.poly3D(world, col)
     local c = {}
     for i = 1, #world, 3 do
-        local x, y, z = toCam(world[i], world[i + 1], world[i + 2])
+        local x, y, z = hud.toCam(world[i], world[i + 1], world[i + 2])
         c[#c + 1] = x
         c[#c + 1] = y
         c[#c + 1] = z
@@ -1669,17 +1673,17 @@ local function poly3D(world, col)
 
     local scr = {}
     for i = 1, #clipped, 3 do
-        local sx, sy = project(clipped[i], clipped[i + 1], clipped[i + 2])
+        local sx, sy = hud.project(clipped[i], clipped[i + 1], clipped[i + 2])
         scr[#scr + 1] = sx
         scr[#scr + 1] = sy
     end
-    emitPoly(clipToView(scr), col)
+    hud.emitPoly(hud.clipToView(scr), col)
 end
 
 -- World line -> near clip -> 2D line (drawn on the GPU directly).
-local function line3D(ax, ay, az, bx, by, bz, col, clip, shadow)
-    local x1, y1, z1 = toCam(ax, ay, az)
-    local x2, y2, z2 = toCam(bx, by, bz)
+function hud.line3D(ax, ay, az, bx, by, bz, col, clip, shadow)
+    local x1, y1, z1 = hud.toCam(ax, ay, az)
+    local x2, y2, z2 = hud.toCam(bx, by, bz)
     if z1 < NEAR and z2 < NEAR then
         return
     end
@@ -1690,8 +1694,8 @@ local function line3D(ax, ay, az, bx, by, bz, col, clip, shadow)
         local t = (NEAR - z2) / (z1 - z2)
         x2, y2, z2 = x2 + (x1 - x2) * t, y2 + (y1 - y2) * t, NEAR
     end
-    local sx1, sy1 = project(x1, y1, z1)
-    local sx2, sy2 = project(x2, y2, z2)
+    local sx1, sy1 = hud.project(x1, y1, z1)
+    local sx2, sy2 = hud.project(x2, y2, z2)
     if shadow then
         gfx.sline(sx1, sy1, sx2, sy2, col, clip)
     else
@@ -1700,7 +1704,7 @@ local function line3D(ax, ay, az, bx, by, bz, col, clip, shadow)
 end
 
 -- Horizon function g(px,py) = A*px + B*py + C  (> 0 above horizon)
-local function horizonCoeffs()
+function hud.horizonCoeffs()
     local f = cam.f
     local A = cam.ry / f
     local B = -cam.uy / f
@@ -1713,13 +1717,13 @@ end
 -- SCENE: SKY, GROUND, GRID, RUNWAYS
 -- =========================================================
 
-local function bandColor(stops, i)
+function hud.bandColor(stops, i)
     local a, b = stops[i], stops[i + 1] or stops[i]
     return { (a[2] + b[2]) / 2, (a[3] + b[3]) / 2, (a[4] + b[4]) / 2 }
 end
 
-local function drawSkyGround()
-    local A, B, C = horizonCoeffs()
+function hud.drawSkyGround()
+    local A, B, C = hud.horizonCoeffs()
     local W, H = glW, glH
     local rectPts = { 0, 0, W, 0, W, H, 0, H }
 
@@ -1727,27 +1731,27 @@ local function drawSkyGround()
     for i = 1, #SKY_STOPS do
         local kLo = SKY_STOPS[i][1]
         local kHi = SKY_STOPS[i + 1] and SKY_STOPS[i + 1][1]
-        local p = clipHalf(rectPts, A, B, C - kLo)
+        local p = hud.clipHalf(rectPts, A, B, C - kLo)
         if kHi then
-            p = clipHalf(p, -A, -B, kHi - C)
+            p = hud.clipHalf(p, -A, -B, kHi - C)
         end
-        emitPoly(p, bandColor(SKY_STOPS, i))
+        hud.emitPoly(p, hud.bandColor(SKY_STOPS, i))
     end
 
     -- Ground bands: between k[i] (closer to horizon) and k[i+1]
     for i = 1, #GROUND_STOPS do
         local kHi = GROUND_STOPS[i][1]
         local kLo = GROUND_STOPS[i + 1] and GROUND_STOPS[i + 1][1]
-        local p = clipHalf(rectPts, -A, -B, kHi - C)
+        local p = hud.clipHalf(rectPts, -A, -B, kHi - C)
         if kLo then
-            p = clipHalf(p, A, B, C - kLo)
+            p = hud.clipHalf(p, A, B, C - kLo)
         end
-        emitPoly(p, bandColor(GROUND_STOPS, i))
+        hud.emitPoly(p, hud.bandColor(GROUND_STOPS, i))
     end
 end
 
-local function drawHorizonLine()
-    local A, B, C = horizonCoeffs()
+function hud.drawHorizonLine()
+    local A, B, C = hud.horizonCoeffs()
     local n2 = A * A + B * B
     if n2 < 1e-12 then
         return
@@ -1762,33 +1766,33 @@ local function drawHorizonLine()
 end
 
 -- Point on runway: along a from start, lateral l (right +).
-local function rwPoint(r, a, l)
+function hud.rwPoint(r, a, l)
     return r.x1 + r.ux * a + r.nx * l, r.z1 + r.uz * a + r.nz * l
 end
 
-local function rwQuad(r, a0, a1, l0, l1, col, y)
-    local x1, z1 = rwPoint(r, a0, l0)
-    local x2, z2 = rwPoint(r, a1, l0)
-    local x3, z3 = rwPoint(r, a1, l1)
-    local x4, z4 = rwPoint(r, a0, l1)
-    poly3D({ x1, y, z1, x2, y, z2, x3, y, z3, x4, y, z4 }, col)
+function hud.rwQuad(r, a0, a1, l0, l1, col, y)
+    local x1, z1 = hud.rwPoint(r, a0, l0)
+    local x2, z2 = hud.rwPoint(r, a1, l0)
+    local x3, z3 = hud.rwPoint(r, a1, l1)
+    local x4, z4 = hud.rwPoint(r, a0, l1)
+    hud.poly3D({ x1, y, z1, x2, y, z2, x3, y, z3, x4, y, z4 }, col)
 end
 
-local function runwayDistance(r)
+function hud.runwayDistance(r)
     -- distance from camera to the runway rectangle (horizontal)
     local rx, rz = cam.px - r.x1, cam.pz - r.z1
     local a = clamp(rx * r.ux + rz * r.uz, 0, r.len)
     local l = clamp(rx * r.nx + rz * r.nz, -r.width / 2, r.width / 2)
-    local x, z = rwPoint(r, a, l)
+    local x, z = hud.rwPoint(r, a, l)
     return sqrt((cam.px - x) ^ 2 + (cam.pz - z) ^ 2)
 end
 
-local function drawRunway3D(r, dist)
+function hud.drawRunway3D(r, dist)
     local y = r.y
     local hw = r.width / 2
     local len = r.len
 
-    rwQuad(r, 0, len, -hw, hw, ASPHALT, y)
+    hud.rwQuad(r, 0, len, -hw, hw, ASPHALT, y)
 
     if dist > RUNWAY.MARKING_RANGE then
         return
@@ -1805,8 +1809,8 @@ local function drawRunway3D(r, dist)
     local barW = slot * 0.62
     for i = 1, nb do
         local lc = -usable / 2 + slot * (i - 0.5)
-        rwQuad(r, thStart, thStart + thLen, lc - barW / 2, lc + barW / 2, MARKING, my)
-        rwQuad(r, len - thStart - thLen, len - thStart, lc - barW / 2, lc + barW / 2, MARKING, my)
+        hud.rwQuad(r, thStart, thStart + thLen, lc - barW / 2, lc + barW / 2, MARKING, my)
+        hud.rwQuad(r, len - thStart - thLen, len - thStart, lc - barW / 2, lc + barW / 2, MARKING, my)
     end
 
     -- Aiming points at both ends
@@ -1815,8 +1819,8 @@ local function drawRunway3D(r, dist)
     local aimW = max(0.6, r.width * 0.1)
     local aimL = r.width * 0.28
     for _, a in ipairs({ aim, len - aim - aimLen }) do
-        rwQuad(r, a, a + aimLen, -aimL - aimW / 2, -aimL + aimW / 2, MARKING, my)
-        rwQuad(r, a, a + aimLen, aimL - aimW / 2, aimL + aimW / 2, MARKING, my)
+        hud.rwQuad(r, a, a + aimLen, -aimL - aimW / 2, -aimL + aimW / 2, MARKING, my)
+        hud.rwQuad(r, a, a + aimLen, aimL - aimW / 2, aimL + aimW / 2, MARKING, my)
     end
 
     -- Centreline dashes
@@ -1826,25 +1830,25 @@ local function drawRunway3D(r, dist)
     local a = thStart + thLen + 4
     local stop = len - thStart - thLen - 4
     while a + dash <= stop do
-        rwQuad(r, a, a + dash, -cw, cw, MARKING, my)
+        hud.rwQuad(r, a, a + dash, -cw, cw, MARKING, my)
         a = a + dash + gap
     end
 end
 
-local function drawRunway2D(r, appr)
+function hud.drawRunway2D(r, appr)
     local y = r.y
     local hw = r.width / 2
     local clip = L.viewClip
 
     -- Edge lines (keeps far runways visible)
-    local ax, az = rwPoint(r, 0, -hw)
-    local bx, bz = rwPoint(r, r.len, -hw)
-    local cx, cz = rwPoint(r, r.len, hw)
-    local dx, dz = rwPoint(r, 0, hw)
-    line3D(ax, y, az, bx, y, bz, COL.rwyEdge, clip)
-    line3D(dx, y, dz, cx, y, cz, COL.rwyEdge, clip)
-    line3D(ax, y, az, dx, y, dz, COL.rwyEdge, clip)
-    line3D(bx, y, bz, cx, y, cz, COL.rwyEdge, clip)
+    local ax, az = hud.rwPoint(r, 0, -hw)
+    local bx, bz = hud.rwPoint(r, r.len, -hw)
+    local cx, cz = hud.rwPoint(r, r.len, hw)
+    local dx, dz = hud.rwPoint(r, 0, hw)
+    hud.line3D(ax, y, az, bx, y, bz, COL.rwyEdge, clip)
+    hud.line3D(dx, y, dz, cx, y, cz, COL.rwyEdge, clip)
+    hud.line3D(ax, y, az, dx, y, dz, COL.rwyEdge, clip)
+    hud.line3D(bx, y, bz, cx, y, cz, COL.rwyEdge, clip)
 
     if not appr or appr.r ~= r then
         return
@@ -1855,7 +1859,7 @@ local function drawRunway2D(r, appr)
     local s = 8
     while s < ext do
         local e = min(s + 24, ext)
-        line3D(appr.tx - appr.ux * s, y, appr.tz - appr.uz * s,
+        hud.line3D(appr.tx - appr.ux * s, y, appr.tz - appr.uz * s,
                appr.tx - appr.ux * e, y, appr.tz - appr.uz * e,
                COL.magenta, clip)
         s = s + 48
@@ -1864,8 +1868,8 @@ local function drawRunway2D(r, appr)
     -- Runway number at the active threshold
     local thLen = clamp(r.len * 0.06, 3, 15)
     local nx, nz = appr.tx + appr.ux * (thLen + 5), appr.tz + appr.uz * (thLen + 5)
-    local lx, ly = worldToScreen(nx - appr.nx * hw, y, nz - appr.nz * hw)
-    local rx, ry = worldToScreen(nx + appr.nx * hw, y, nz + appr.nz * hw)
+    local lx, ly = hud.worldToScreen(nx - appr.nx * hw, y, nz - appr.nz * hw)
+    local rx, ry = hud.worldToScreen(nx + appr.nx * hw, y, nz + appr.nz * hw)
     if lx and rx then
         local wpx = sqrt((rx - lx) ^ 2 + (ry - ly) ^ 2)
         local size = wpx > 60 * L.ts and 2 * L.ts or L.ts
@@ -1886,7 +1890,7 @@ local function drawRunway2D(r, appr)
             local l = -(base + (i - 1) * 2.5)
             local px = appr.tx + appr.ux * appr.aim + appr.nx * l
             local pz = appr.tz + appr.uz * appr.aim + appr.nz * l
-            local sx, sy, sz = worldToScreen(px, y + 0.5, pz)
+            local sx, sy, sz = hud.worldToScreen(px, y + 0.5, pz)
             if sx then
                 local hd = sqrt((cam.px - px) ^ 2 + (cam.pz - pz) ^ 2)
                 local ang = deg(atan2(cam.py - y, max(hd, 0.1)))
@@ -1902,7 +1906,7 @@ end
 
 -- Remove the part of a world segment inside runway rectangles
 -- (so the ground grid doesn't draw over runways).
-local function subtractRunway(segs, r)
+function hud.subtractRunway(segs, r)
     local out = {}
     local hw = r.width / 2 + 0.5
     for _, s in ipairs(segs) do
@@ -1946,7 +1950,7 @@ local function subtractRunway(segs, r)
     return out
 end
 
-local function drawGrid(groundY, nearRunways)
+function hud.drawGrid(groundY, nearRunways)
     local sp = DISPLAY.GRID_SPACING
     local range = DISPLAY.GRID_RANGE
     local height = cam.py - groundY
@@ -1961,10 +1965,10 @@ local function drawGrid(groundY, nearRunways)
     local function drawSeg(ax, az, bx, bz)
         local segs = { { ax, az, bx, bz } }
         for _, r in ipairs(nearRunways) do
-            segs = subtractRunway(segs, r)
+            segs = hud.subtractRunway(segs, r)
         end
         for _, s in ipairs(segs) do
-            line3D(s[1], groundY, s[2], s[3], groundY, s[4], COL.grid, clip)
+            hud.line3D(s[1], groundY, s[2], s[3], groundY, s[4], COL.grid, clip)
         end
     end
 
@@ -1992,7 +1996,7 @@ local FOREST_COLOR = { 50, 92, 44 }
 local TERRAIN_HAZE = { GROUND_STOPS[1][2], GROUND_STOPS[1][3], GROUND_STOPS[1][4] }
 local SUN = { -0.45, 0.78, 0.43 }
 
-local function terrainColor(h, class)
+function hud.terrainColor(h, class)
     if class == 2 then
         return WATER_COLOR[1], WATER_COLOR[2], WATER_COLOR[3]
     elseif class == 1 then
@@ -2015,13 +2019,16 @@ local function terrainColor(h, class)
     return l[2], l[3], l[4]
 end
 
--- Fan of quads ahead of the camera, rings spaced geometrically so
--- every ring is roughly the same size on screen. Drawn far -> near
--- (painter's order); runways are slotted in at their distance.
-local function drawTerrain3D(data, visible, tawsColor)
-    local C, R = TERRAIN.COLUMNS, TERRAIN.RINGS
-    local W, H = glW, glH
+-- Shared scratch state for the terrain mesh (kept in one table so
+-- CC's Lua doesn't run out of local variable slots).
+local TM = {
+    vx = {}, vz = {}, vh = {}, czs = {}, sxs = {}, sys = {},
+    sa = {}, ca = {}, dist = {}, col = { 0, 0, 0 },
+}
 
+-- Build the vertex grid: heights, camera coords, screen coords.
+function hud.terrainVertices(data)
+    local C, R = TERRAIN.COLUMNS, TERRAIN.RINGS
     local diag = sqrt((L.vw / 2) ^ 2 + (L.vh / 2) ^ 2)
     local half = deg(math.atan(diag / cam.f)) + 6
     local ap = math.abs(data.pitch)
@@ -2029,120 +2036,131 @@ local function drawTerrain3D(data, visible, tawsColor)
         half = half + (ap - 15) * 3
     end
     half = min(half, 180)
-    local step = 2 * half / C
-    local hdg = data.heading
+    TM.C, TM.R, TM.half, TM.step, TM.hdg = C, R, half, 2 * half / C, data.heading
 
-    -- Start the fan further out when high up: the ground right under
-    -- you is out of view, so spend the rings where you can see.
+    -- Start the fan further out when high up: spend rings where you can see.
     local agl = cam.py - (terrain.heightAt(cam.px, cam.pz) or cam.py)
     local near = clamp(agl * 0.5, TERRAIN.NEAR_RING, 200)
-    local dist = {}
     local ratio = (TERRAIN.VIEW_RANGE / near) ^ (1 / (R - 1))
+    TM.ratio = ratio
     for i = 1, R do
-        dist[i] = near * ratio ^ (i - 1)
+        TM.dist[i] = near * ratio ^ (i - 1)
     end
 
-    -- vertices
-    local vx, vz, vh, cxs, cys, czs, sxs, sys = {}, {}, {}, {}, {}, {}, {}, {}
-    local sa, ca = {}, {}
     for j = 0, C do
-        local a = rad(hdg - half + j * step)
-        sa[j], ca[j] = sin(a), cos(a)
+        local a = rad(TM.hdg - half + j * TM.step)
+        TM.sa[j], TM.ca[j] = sin(a), cos(a)
     end
+
     local cs = terrain.cell
     for i = 1, R do
-        local d = dist[i]
-        local spacing = max(d * (ratio - 1), d * rad(step))
+        local d = TM.dist[i]
+        local spacing = max(d * (ratio - 1), d * rad(TM.step))
         local k = clamp(floor(math.log(spacing * 0.7 / cs) / math.log(2)), 0, 6)
         for j = 0, C do
             local id = i * (C + 1) + j
-            local x, z = cam.px + sa[j] * d, cam.pz - ca[j] * d
+            local x, z = cam.px + TM.sa[j] * d, cam.pz - TM.ca[j] * d
             local h = terrain.sample(x, z, k)
-            vx[id], vz[id], vh[id] = x, z, h
+            TM.vx[id], TM.vz[id], TM.vh[id] = x, z, h
+            TM.sxs[id] = nil
             if h then
-                local px, py, pz = toCam(x, h, z)
-                cxs[id], cys[id], czs[id] = px, py, pz
+                local px, py, pz = hud.toCam(x, h, z)
+                TM.czs[id] = pz
                 if pz >= NEAR then
-                    sxs[id], sys[id] = project(px, py, pz)
+                    TM.sxs[id], TM.sys[id] = hud.project(px, py, pz)
                 end
             end
         end
     end
+end
 
-    local alt = cam.py - DISPLAY.EYE_HEIGHT
+-- Screen polygon for quad (a,b,c,d), false if hidden, nil if it needs near clipping.
+function hud.terrainQuadScreen(a, b, c, d)
+    local sxs, sys, czs = TM.sxs, TM.sys, TM.czs
+    if czs[a] < NEAR and czs[b] < NEAR and czs[c] < NEAR and czs[d] < NEAR then
+        return false
+    end
+    if not (sxs[a] and sxs[b] and sxs[c] and sxs[d]) then
+        return nil
+    end
+    local W, H = glW, glH
+    local ax, ay, bx, by = sxs[a], sys[a], sxs[b], sys[b]
+    local cx, cy, dx, dy = sxs[c], sys[c], sxs[d], sys[d]
+    if (ax < 0 and bx < 0 and cx < 0 and dx < 0) or (ax > W and bx > W and cx > W and dx > W)
+        or (ay < 0 and by < 0 and cy < 0 and dy < 0) or (ay > H and by > H and cy > H and dy > H) then
+        return false
+    end
+    -- back-facing slope (hidden behind its own front side)
+    local area = (ax * by - bx * ay) + (bx * cy - cx * by) + (cx * dy - dx * cy) + (dx * ay - ax * dy)
+    if area > 0 then
+        return false
+    end
+    return hud.clipToView({ ax, ay, bx, by, cx, cy, dx, dy })
+end
+
+-- Colour for quad (a,b,c,d) in ring band i, column j.
+function hud.terrainQuadColor(i, j, a, b, c, d, fog, tawsColor)
+    local vh, dist = TM.vh, TM.dist
+    local ha, hb, hc, hd = vh[a], vh[b], vh[c], vh[d]
+    local dMid = (dist[i] + dist[i + 1]) / 2
+    local ma = rad(TM.hdg - TM.half + (j + 0.5) * TM.step)
+    local smx, smz = sin(ma), cos(ma)
+    local class = terrain.classAt(cam.px + smx * dMid, cam.pz - smz * dMid)
+    local r, g, bl = hud.terrainColor((ha + hb + hc + hd) / 4, class)
+
+    -- slope shading
+    local dhr = ((hc + hd) - (ha + hb)) / 2 / (dist[i + 1] - dist[i])
+    local dht = ((hb + hc) - (ha + hd)) / 2 / max(1, dMid * rad(TM.step))
+    local nx = -dhr * smx - dht * smz
+    local nz = dhr * smz - dht * smx
+    local nl = sqrt(nx * nx + 1 + nz * nz)
+    local light = 1
+    if class ~= 2 then
+        light = 0.62 + 0.55 * max(0, (nx * SUN[1] + SUN[2] + nz * SUN[3]) / nl)
+    end
+    r, g, bl = r * light, g * light, bl * light
+
+    -- terrain near/above the aircraft
+    if tawsColor then
+        local hMax = max(ha, hb, hc, hd)
+        local alt = cam.py - DISPLAY.EYE_HEIGHT
+        if hMax > alt - TERRAIN.RED_BELOW then
+            r, g, bl = r * 0.4 + 138, g * 0.4 + 24, bl * 0.4 + 18
+        elseif hMax > alt - TERRAIN.AMBER_BELOW then
+            r, g, bl = r * 0.5 + 117, g * 0.5 + 85, bl * 0.5 + 10
+        end
+    end
+
+    local col = TM.col
+    col[1] = clamp(floor(r + (TERRAIN_HAZE[1] - r) * fog), 0, 255)
+    col[2] = clamp(floor(g + (TERRAIN_HAZE[2] - g) * fog), 0, 255)
+    col[3] = clamp(floor(bl + (TERRAIN_HAZE[3] - bl) * fog), 0, 255)
+    return col
+end
+
+-- Fan of quads ahead of the camera, rings spaced geometrically so
+-- every ring is roughly the same size on screen. Drawn far -> near
+-- (painter's order); runways are slotted in at their distance.
+function hud.drawTerrain3D(data, visible, tawsColor)
+    hud.terrainVertices(data)
+    local C, R = TM.C, TM.R
+    local vx, vz, vh, dist = TM.vx, TM.vz, TM.vh, TM.dist
     local rk = 1
-    local col = { 0, 0, 0 }
 
     for i = R - 1, 1, -1 do
-        local dMid = (dist[i] + dist[i + 1]) / 2
-        local fog = clamp((dMid / TERRAIN.VIEW_RANGE) ^ 1.15, 0, 1) * 0.9
-
+        local fog = clamp((((dist[i] + dist[i + 1]) / 2) / TERRAIN.VIEW_RANGE) ^ 1.15, 0, 1) * 0.9
         for j = 0, C - 1 do
             local a = i * (C + 1) + j
-            local b = a + 1
-            local c = a + C + 2
-            local d = a + C + 1
-            local ha, hb, hc, hd = vh[a], vh[b], vh[c], vh[d]
-            if ha and hb and hc and hd then
-                local allIn = sxs[a] and sxs[b] and sxs[c] and sxs[d]
-                local draw = czs[a] >= NEAR or czs[b] >= NEAR or czs[c] >= NEAR or czs[d] >= NEAR
-                local pts
-                if draw and allIn then
-                    local ax, ay, bx, by = sxs[a], sys[a], sxs[b], sys[b]
-                    local cx, cy, dx, dy = sxs[c], sys[c], sxs[d], sys[d]
-                    -- off-screen
-                    if (ax < 0 and bx < 0 and cx < 0 and dx < 0) or (ax > W and bx > W and cx > W and dx > W)
-                        or (ay < 0 and by < 0 and cy < 0 and dy < 0) or (ay > H and by > H and cy > H and dy > H) then
-                        draw = false
-                    else
-                        -- back-facing slope (hidden behind its own front side)
-                        local area = (ax * by - bx * ay) + (bx * cy - cx * by) + (cx * dy - dx * cy) + (dx * ay - ax * dy)
-                        if area > 0 then
-                            draw = false
-                        else
-                            pts = clipToView({ ax, ay, bx, by, cx, cy, dx, dy })
-                        end
-                    end
-                end
-
-                if draw then
-                    local hAvg = (ha + hb + hc + hd) / 4
-                    local hMax = max(ha, hb, hc, hd)
-                    local ma = rad(hdg - half + (j + 0.5) * step)
-                    local smx, smz = sin(ma), cos(ma)
-                    local class = terrain.classAt(cam.px + smx * dMid, cam.pz - smz * dMid)
-                    local r, g, bl = terrainColor(hAvg, class)
-
-                    -- slope shading
-                    local dr = dist[i + 1] - dist[i]
-                    local dhr = ((hc + hd) - (ha + hb)) / 2 / dr
-                    local dht = ((hb + hc) - (ha + hd)) / 2 / max(1, dMid * rad(step))
-                    local nx = -dhr * smx - dht * smz
-                    local nz = dhr * smz - dht * smx
-                    local ny = 1
-                    local nl = sqrt(nx * nx + ny * ny + nz * nz)
-                    local light = 0.62 + 0.55 * max(0, (nx * SUN[1] + ny * SUN[2] + nz * SUN[3]) / nl)
-                    if class == 2 then light = 1 end
-                    r, g, bl = r * light, g * light, bl * light
-
-                    -- terrain near/above the aircraft
-                    if tawsColor then
-                        if hMax > alt - TERRAIN.RED_BELOW then
-                            r, g, bl = r * 0.4 + 230 * 0.6, g * 0.4 + 40 * 0.6, bl * 0.4 + 30 * 0.6
-                        elseif hMax > alt - TERRAIN.AMBER_BELOW then
-                            r, g, bl = r * 0.5 + 235 * 0.5, g * 0.5 + 170 * 0.5, bl * 0.5 + 20 * 0.5
-                        end
-                    end
-
-                    r = r + (TERRAIN_HAZE[1] - r) * fog
-                    g = g + (TERRAIN_HAZE[2] - g) * fog
-                    bl = bl + (TERRAIN_HAZE[3] - bl) * fog
-                    col[1], col[2], col[3] = clamp(floor(r), 0, 255), clamp(floor(g), 0, 255), clamp(floor(bl), 0, 255)
-
+            local b, c, d = a + 1, a + C + 2, a + C + 1
+            if vh[a] and vh[b] and vh[c] and vh[d] then
+                local pts = hud.terrainQuadScreen(a, b, c, d)
+                if pts ~= false then
+                    local col = hud.terrainQuadColor(i, j, a, b, c, d, fog, tawsColor)
                     if pts then
-                        emitPoly(pts, col)
+                        hud.emitPoly(pts, col)
                     else
-                        poly3D({ vx[a], ha, vz[a], vx[b], hb, vz[b], vx[c], hc, vz[c], vx[d], hd, vz[d] }, col)
+                        hud.poly3D({ vx[a], vh[a], vz[a], vx[b], vh[b], vz[b],
+                                 vx[c], vh[c], vz[c], vx[d], vh[d], vz[d] }, col)
                     end
                 end
             end
@@ -2150,12 +2168,12 @@ local function drawTerrain3D(data, visible, tawsColor)
 
         -- runways that lie at this distance or further
         while visible[rk] and visible[rk].d >= dist[i] do
-            drawRunway3D(visible[rk].r, visible[rk].d)
+            hud.drawRunway3D(visible[rk].r, visible[rk].d)
             rk = rk + 1
         end
     end
     while visible[rk] do
-        drawRunway3D(visible[rk].r, visible[rk].d)
+        hud.drawRunway3D(visible[rk].r, visible[rk].d)
         rk = rk + 1
     end
 end
@@ -2165,7 +2183,7 @@ end
 -- HUD: ATTITUDE SYMBOLOGY
 -- =========================================================
 
-local function drawPitchLadder(pitch)
+function hud.drawPitchLadder(pitch)
     local ts = L.ts
     local clip = L.ladderClip
     local f = cam.f
@@ -2183,10 +2201,10 @@ local function drawPitchLadder(pitch)
             local half = (long and longHalf or shortHalf) / f
             local g = gap / f
 
-            local lox, loy = projectDir(dx - cam.hrx * half, dy, dz - cam.hrz * half)
-            local lix, liy = projectDir(dx - cam.hrx * g, dy, dz - cam.hrz * g)
-            local rix, riy = projectDir(dx + cam.hrx * g, dy, dz + cam.hrz * g)
-            local rox, roy = projectDir(dx + cam.hrx * half, dy, dz + cam.hrz * half)
+            local lox, loy = hud.projectDir(dx - cam.hrx * half, dy, dz - cam.hrz * half)
+            local lix, liy = hud.projectDir(dx - cam.hrx * g, dy, dz - cam.hrz * g)
+            local rix, riy = hud.projectDir(dx + cam.hrx * g, dy, dz + cam.hrz * g)
+            local rox, roy = hud.projectDir(dx + cam.hrx * half, dy, dz + cam.hrz * half)
 
             if lox and lix and rix and rox then
                 gfx.sline(lox, loy, lix, liy, COL.white, clip)
@@ -2219,7 +2237,7 @@ local function drawPitchLadder(pitch)
     end
 end
 
-local function drawAircraftSymbol()
+function hud.drawAircraftSymbol()
     local ts = L.ts
     local cx, cy = floor(L.cx), floor(L.cy)
     local wing = floor(L.innerW * 0.12)
@@ -2242,12 +2260,12 @@ local function drawAircraftSymbol()
     bar(cx - floor(t / 2), cy - floor(t / 2), t, t)
 end
 
-local function drawFPM(data)
+function hud.drawFPM(data)
     if data.speed < 1.5 then
         return
     end
     local v = data.velocity
-    local sx, sy = projectDir(v.x, v.y, v.z)
+    local sx, sy = hud.projectDir(v.x, v.y, v.z)
     if not sx then
         return
     end
@@ -2270,7 +2288,7 @@ local function drawFPM(data)
     gfx.sline(sx, sy - r, sx, sy - r - 3 * ts, COL.green, clip)
 end
 
-local function drawBankScale(bank)
+function hud.drawBankScale(bank)
     local ts = L.ts
     local cx, cy, r = L.cx, L.cy, L.bankR
     local clip = L.innerClip
@@ -2319,12 +2337,12 @@ local function drawBankScale(bank)
     gfx.fillPoly({ px1, py1, px2, py2, px3, py3 }, col)
 end
 
-local function diamond(x, y, s, col)
+function hud.diamond(x, y, s, col)
     gfx.fillPoly({ x, y - s - 1, x + s + 1, y, x, y + s + 1, x - s - 1, y }, COL.black)
     gfx.fillPoly({ x, y - s, x + s, y, x, y + s, x - s, y }, col)
 end
 
-local function drawDeviation(appr)
+function hud.drawDeviation(appr)
     if not appr or not appr.guidance then
         return
     end
@@ -2343,7 +2361,7 @@ local function drawDeviation(appr)
         end
         gfx.rect(gx - 3 * ts, L.cy, 6 * ts, 1, COL.white)
         local d = clamp(appr.gsDev / RUNWAY.GS_FULL_SCALE * 2, -2.3, 2.3)
-        diamond(gx, L.cy + d * sp, 3 * ts, COL.magenta)
+        hud.diamond(gx, L.cy + d * sp, 3 * ts, COL.magenta)
     end
 
     -- Localizer (horizontal, above heading tape)
@@ -2357,7 +2375,7 @@ local function drawDeviation(appr)
     end
     gfx.rect(L.cx, ly - 3 * ts, 1, 6 * ts, COL.white)
     local d = clamp(-appr.locDev / RUNWAY.LOC_FULL_SCALE * 2, -2.3, 2.3)
-    diamond(L.cx + d * spx, ly, 3 * ts, COL.magenta)
+    hud.diamond(L.cx + d * spx, ly, 3 * ts, COL.magenta)
 end
 
 
@@ -2365,7 +2383,7 @@ end
 -- HUD: TAPES
 -- =========================================================
 
-local function readoutBox(x, y, w, text, side, col)
+function hud.readoutBox(x, y, w, text, side, col)
     local ts = L.ts
     local h = L.ch + 6
     local top = floor(y - h / 2)
@@ -2383,7 +2401,7 @@ local function readoutBox(x, y, w, text, side, col)
     gfx.textC(x + w / 2, top + 3, text, col or COL.white, ts)
 end
 
-local function drawSpeedTape(v)
+function hud.drawSpeedTape(v)
     local ts = L.ts
     local x, w, y0, y1, mid = L.spdX, L.spdW, L.tapeTop, L.tapeBot, L.cy
     gfx.rect(x, y0, w, y1 - y0, COL.tapeBg)
@@ -2420,10 +2438,10 @@ local function drawSpeedTape(v)
     gfx.textC(x + w / 2, y0 - L.ch - 2, "SPD", COL.grey, ts)
 
     local col = v >= OVERSPEED_SPEED and COL.red or COL.white
-    readoutBox(x + 1, mid, w - 2, tostring(round(v)), "left", col)
+    hud.readoutBox(x + 1, mid, w - 2, tostring(round(v)), "left", col)
 end
 
-local function drawAltTape(alt, groundY)
+function hud.drawAltTape(alt, groundY)
     local ts = L.ts
     local x, w, y0, y1, mid = L.altX, L.altW, L.tapeTop, L.tapeBot, L.cy
     gfx.rect(x, y0, w, y1 - y0, COL.tapeBg)
@@ -2460,10 +2478,10 @@ local function drawAltTape(alt, groundY)
     gfx.frame(x, y0, w, y1 - y0, COL.tapeEdge)
     gfx.textC(x + w / 2, y0 - L.ch - 2, "ALT", COL.grey, ts)
 
-    readoutBox(x + 1, mid, w - 2, tostring(round(alt)), "right")
+    hud.readoutBox(x + 1, mid, w - 2, tostring(round(alt)), "right")
 end
 
-local function drawVSI(vs)
+function hud.drawVSI(vs)
     local ts = L.ts
     local x, w, y0, y1, mid = L.vsiX, L.vsiW, L.tapeTop, L.tapeBot, L.cy
     gfx.rect(x, y0, w, y1 - y0, COL.tapeBg)
@@ -2503,7 +2521,7 @@ end
 
 local COMPASS = { [0] = "N", [90] = "E", [180] = "S", [270] = "W" }
 
-local function drawHeadingTape(hdg, track, appr)
+function hud.drawHeadingTape(hdg, track, appr)
     local ts = L.ts
     local x0, x1 = L.innerX0, L.innerX1
     local y0, h = L.hdgY, L.hdgH
@@ -2561,7 +2579,7 @@ end
 -- HUD: TEXT, ANNUNCIATOR, INFO BAR
 -- =========================================================
 
-local function drawAnnunciator()
+function hud.drawAnnunciator()
     if not warningText or os.clock() > warningUntil then
         return
     end
@@ -2588,7 +2606,7 @@ local function drawAnnunciator()
     end
 end
 
-local function drawRadioAltitude(state, appr)
+function hud.drawRadioAltitude(state, appr)
     local h = state.terrainAGL or state.agl
     if appr and appr.guidance and not h then
         h = appr.height
@@ -2609,7 +2627,7 @@ local function drawRadioAltitude(state, appr)
     gfx.textC(x + w / 2, y + 3, text, col, size)
 end
 
-local function drawTopInfo(data, appr)
+function hud.drawTopInfo(data, appr)
     local ts = L.ts
     local x = L.innerX0 + 3
     local y = 2
@@ -2650,7 +2668,7 @@ local function drawTopInfo(data, appr)
     gfx.textR(L.innerX1 - 3, y, trk, COL.green, ts, true)
 end
 
-local function drawInfoBar(data, thrust, state, appr)
+function hud.drawInfoBar(data, thrust, state, appr)
     local ts = L.ts
     local y0 = L.vh
     local W = gfx.W
@@ -2728,7 +2746,7 @@ end
 -- FRAME
 -- =========================================================
 
-local function groundElevation(state, appr)
+function hud.groundElevation(state, appr)
     if state.terrainUnder then
         return state.terrainUnder
     end
@@ -2742,13 +2760,13 @@ local function groundElevation(state, appr)
 end
 
 local function renderFrame(data, thrust, state, appr)
-    buildCamera(data.position, data.heading, data.pitch, data.bank)
+    hud.buildCamera(data.position, data.heading, data.pitch, data.bank)
 
-    local groundY = groundElevation(state, appr)
+    local groundY = hud.groundElevation(state, appr)
 
     local visible, nearRunways = {}, {}
     for _, r in ipairs(runways) do
-        local d = runwayDistance(r)
+        local d = hud.runwayDistance(r)
         if d <= RUNWAY.DRAW_RANGE then
             visible[#visible + 1] = { r = r, d = d }
             if d <= DISPLAY.GRID_RANGE * 1.5 then
@@ -2763,15 +2781,15 @@ local function renderFrame(data, thrust, state, appr)
     gl.clear()
     glDepth = 200
     gl.glBegin()
-    drawSkyGround()
+    hud.drawSkyGround()
     local useTerrain = terrain.ok and state.terrainUnder ~= nil
     if useTerrain then
         local airborne = state.terrainAGL and state.terrainAGL > 10 and not state.insideAirport
             and not terrain.onFinal(appr)
-        drawTerrain3D(data, visible, TERRAIN.RELATIVE_COLOR and airborne)
+        hud.drawTerrain3D(data, visible, TERRAIN.RELATIVE_COLOR and airborne)
     else
         for _, v in ipairs(visible) do
-            drawRunway3D(v.r, v.d)
+            hud.drawRunway3D(v.r, v.d)
         end
     end
     gl.glEnd()
@@ -2780,39 +2798,39 @@ local function renderFrame(data, thrust, state, appr)
 
     -- 2D overlays
     if DISPLAY.GROUND_GRID and not useTerrain then
-        drawGrid(groundY, nearRunways)
+        hud.drawGrid(groundY, nearRunways)
     end
     for _, v in ipairs(visible) do
-        drawRunway2D(v.r, appr)
+        hud.drawRunway2D(v.r, appr)
     end
-    drawHorizonLine()
-    drawPitchLadder(data.pitch)
-    drawFPM(data)
-    drawBankScale(data.bank)
-    drawAircraftSymbol()
-    drawDeviation(appr)
+    hud.drawHorizonLine()
+    hud.drawPitchLadder(data.pitch)
+    hud.drawFPM(data)
+    hud.drawBankScale(data.bank)
+    hud.drawAircraftSymbol()
+    hud.drawDeviation(appr)
 
     if L.tapes then
-        drawSpeedTape(data.speed)
-        drawAltTape(data.altitude, groundY)
-        drawVSI(data.verticalSpeed)
+        hud.drawSpeedTape(data.speed)
+        hud.drawAltTape(data.altitude, groundY)
+        hud.drawVSI(data.verticalSpeed)
     else
-        readoutBox(2, L.cy, gfx.textWidth("888", L.ts) + 6, tostring(round(data.speed)), nil,
+        hud.readoutBox(2, L.cy, gfx.textWidth("888", L.ts) + 6, tostring(round(data.speed)), nil,
             data.speed >= OVERSPEED_SPEED and COL.red or COL.white)
         local aw = gfx.textWidth("8888", L.ts) + 6
-        readoutBox(gfx.W - aw - 2, L.cy, aw, tostring(round(data.altitude)))
+        hud.readoutBox(gfx.W - aw - 2, L.cy, aw, tostring(round(data.altitude)))
     end
 
-    drawHeadingTape(data.heading, data.track, appr)
-    drawRadioAltitude(state, appr)
-    drawTopInfo(data, appr)
-    drawAnnunciator()
-    drawInfoBar(data, thrust, state, appr)
+    hud.drawHeadingTape(data.heading, data.track, appr)
+    hud.drawRadioAltitude(state, appr)
+    hud.drawTopInfo(data, appr)
+    hud.drawAnnunciator()
+    hud.drawInfoBar(data, thrust, state, appr)
 
     gpu.sync()
 end
 
-local function renderMessage(text, detail)
+function hud.renderMessage(text, detail)
     gpu.fill(COL.infoBg)
     local ts = L.ts or 1
     gfx.textC(gfx.W / 2, gfx.H / 2 - 10 * ts, text, COL.amber, 2 * ts)
@@ -2831,7 +2849,7 @@ local status = { fps = 0, err = nil, data = nil, appr = nil }
 local uiBusy = false
 local uiCursor = 1
 
-local function drawTerminal()
+function hud.drawTerminal()
     if uiBusy then
         return
     end
@@ -2917,7 +2935,7 @@ local function drawTerminal()
     end
 end
 
-local function ask(prompt, default)
+function hud.ask(prompt, default)
     term.setTextColor(colors.white)
     write(prompt)
     if default ~= nil then
@@ -2934,7 +2952,7 @@ local function ask(prompt, default)
 end
 
 -- Empty input = the plane's position at the moment Enter is pressed.
-local function askLive(prompt, getter)
+function hud.askLive(prompt, getter)
     while true do
         term.setTextColor(colors.white)
         write(prompt)
@@ -2961,7 +2979,7 @@ local function askLive(prompt, getter)
     end
 end
 
-local function currentPos(axis)
+function hud.currentPos(axis)
     return function()
         local d = status.data
         if not d then
@@ -2971,7 +2989,7 @@ local function currentPos(axis)
     end
 end
 
-local function addRunwayDialog()
+function hud.addRunwayDialog()
     uiBusy = true
     term.setBackgroundColor(colors.black)
     term.clear()
@@ -2983,17 +3001,17 @@ local function addRunwayDialog()
     print("Park on the START of the centreline first.")
     print("")
 
-    local name = ask("Name", "RWY" .. (#runways + 1))
-    local x1 = askLive("Start X", currentPos("x"))
-    local z1 = askLive("Start Z", currentPos("z"))
-    local y = askLive("Height Y", currentPos("y"))
+    local name = hud.ask("Name", "RWY" .. (#runways + 1))
+    local x1 = hud.askLive("Start X", hud.currentPos("x"))
+    local z1 = hud.askLive("Start Z", hud.currentPos("z"))
+    local y = hud.askLive("Height Y", hud.currentPos("y"))
 
     term.setTextColor(colors.lightGray)
     print("")
     print("Now taxi to the END of the centreline.")
-    local x2 = askLive("End X", currentPos("x"))
-    local z2 = askLive("End Z", currentPos("z"))
-    local width = tonumber(ask("Width", RUNWAY.DEFAULT_WIDTH)) or RUNWAY.DEFAULT_WIDTH
+    local x2 = hud.askLive("End X", hud.currentPos("x"))
+    local z2 = hud.askLive("End Z", hud.currentPos("z"))
+    local width = tonumber(hud.ask("Width", RUNWAY.DEFAULT_WIDTH)) or RUNWAY.DEFAULT_WIDTH
 
     local r = prepRunway({ name = tostring(name), x1 = x1, z1 = z1, x2 = x2, z2 = z2, y = y, width = width })
     if r then
@@ -3010,7 +3028,7 @@ local function addRunwayDialog()
     uiBusy = false
 end
 
-local function deleteRunwayDialog()
+function hud.deleteRunwayDialog()
     local r = runways[uiCursor]
     if not r then
         return
@@ -3039,7 +3057,7 @@ local function deleteRunwayDialog()
     uiBusy = false
 end
 
-local function cycleRunwayMode()
+function hud.cycleRunwayMode()
     if #runways == 0 then
         runwayMode = "AUTO"
     elseif runwayMode == "AUTO" then
@@ -3054,15 +3072,15 @@ end
 
 local function uiLoop()
     local timer = os.startTimer(0.5)
-    drawTerminal()
+    hud.drawTerminal()
     while true do
         local ev, p1 = os.pullEvent()
         if ev == "timer" and p1 == timer then
-            drawTerminal()
+            hud.drawTerminal()
             timer = os.startTimer(0.5)
         elseif ev == "tm_monitor_touch" then
-            cycleRunwayMode()
-            drawTerminal()
+            hud.cycleRunwayMode()
+            hud.drawTerminal()
         elseif ev == "key" then
             if p1 == keys.up then
                 uiCursor = max(1, uiCursor - 1)
@@ -3078,11 +3096,11 @@ local function uiLoop()
                 activeKey = nil
             elseif p1 == keys.a then
                 os.pullEvent("char") -- swallow the typed "a"
-                addRunwayDialog()
+                hud.addRunwayDialog()
                 timer = os.startTimer(0.1)
             elseif p1 == keys.d or p1 == keys.delete then
                 if p1 == keys.d then os.pullEvent("char") end
-                deleteRunwayDialog()
+                hud.deleteRunwayDialog()
                 timer = os.startTimer(0.1)
             elseif p1 == keys.r then
                 loadRunways()
@@ -3099,7 +3117,7 @@ local function uiLoop()
                     end
                 end
             end
-            drawTerminal()
+            hud.drawTerminal()
         end
     end
 end
@@ -3109,15 +3127,15 @@ end
 -- MAIN LOOP
 -- =========================================================
 
-local function setupGpu()
+function hud.setupGpu()
     gpu.refreshSize()
     sleep(0.5)
     pcall(gpu.setSize, DISPLAY.PIXELS_PER_BLOCK)
-    computeLayout()
+    hud.computeLayout()
 end
 
 local function displayLoop()
-    setupGpu()
+    hud.setupGpu()
 
     local frames, fpsTime = 0, os.clock()
     local lastResizeCheck = os.clock()
@@ -3133,7 +3151,7 @@ local function displayLoop()
         local w, h = gpu.getSize()
         if w ~= gfx.W or h ~= gfx.H then
             pcall(gpu.setSize, DISPLAY.PIXELS_PER_BLOCK)
-            computeLayout()
+            hud.computeLayout()
         end
 
         local ok, data = pcall(getFlightData)
