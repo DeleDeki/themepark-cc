@@ -55,34 +55,6 @@ local RUNWAY = {
 }
 
 
-local TERRAIN = {
-
-    FOLDER = "terrain",
-    ENABLED = true,
-    COLUMNS = 18,
-    RINGS = 22,
-    NEAR_RING = 4,          
-    VIEW_RANGE = 2500,
-    RELATIVE_COLOR = true,
-    RED_BELOW = 0,
-    AMBER_BELOW = 10,
-    PREDICTIVE = true,
-    LOOKAHEAD = 20,            
-    STEP = 0.5,
-    CAUTION_TIME = 20,
-    CAUTION_CLEARANCE = 10,    
-    WARNING_TIME = 8,          
-    WARNING_CLEARANCE = 4,
-    MIN_SPEED = 3,
-    INHIBIT_IN_AIRPORT = true,
-    INHIBIT_ON_APPROACH = true,
-    FINAL_DISTANCE = 400,
-    FEEDS_AGL = true,
-    MAX_TILES = 64,
-    OFFSET_FILE = "terrain_offset",
-}
-
-
 local BANK_EULER_AXIS = 3
 local PITCH_EULER_AXIS = 1
 
@@ -147,7 +119,6 @@ local SOUND_TERRAIN = "terrain.dfpwm"
 local SOUND_APPROACHING_MINIMUMS = "approaching_minimums.dfpwm"
 local SOUND_MINIMUMS = "minimums.dfpwm"
 local SOUND_RETARD = "retard.dfpwm"
-local SOUND_TERRAIN_AHEAD = "terrain_ahead.dfpwm"
 
 local ALTITUDE_CALLOUTS = {
     { altitude = 30, sound = "30.dfpwm" },
@@ -608,7 +579,6 @@ local lastSinkRate = -100
 local lastPullUp = -100
 local lastTerrain = -100
 local lastRetard = -100
-local lastTerrainAhead = -100
 
 local previousAGL = nil
 local previousAirport = nil
@@ -625,7 +595,7 @@ local lastSteepClimb = -100
 
 
 
-local function updateWarnings(data, thrust, runwayElevation, taws)
+local function updateWarnings(data, thrust, runwayElevation)
     local now = os.clock()
 
     -- MOTION TREND
@@ -672,11 +642,6 @@ local function updateWarnings(data, thrust, runwayElevation, taws)
         end
     end
 
-    -- PREDICTIVE TERRAIN (look-ahead), same airport inhibit as the laser
-    if taws and TERRAIN.INHIBIT_IN_AIRPORT and insideAirport then
-        taws = nil
-    end
-
     -- PULL UP
     local pullUp = not insideAirport and terrainDetected and terrainDistance ~= nil
         and terrainDistance <= PULL_UP_TERRAIN_DISTANCE
@@ -718,27 +683,11 @@ local function updateWarnings(data, thrust, runwayElevation, taws)
                 queueSound(SOUND_PULL_UP, 100)
                 lastPullUp = now
             end
-        elseif taws and taws.warning then
-            showWarning("PULL UP", 0.5, "red")
-            if now - lastPullUp >= PULL_UP_REPEAT then
-                queueSound(SOUND_PULL_UP, 98)
-                lastPullUp = now
-            end
         elseif terrainDetected then
             showWarning("TERRAIN", 0.5, "red")
             if now - lastTerrain >= TERRAIN_REPEAT then
                 queueSound(SOUND_TERRAIN, 95)
                 lastTerrain = now
-            end
-        elseif taws and taws.caution then
-            showWarning("TERRAIN AHEAD", 0.5, "amber")
-            if now - lastTerrainAhead >= TERRAIN_REPEAT then
-                if fs.exists(SOUND_TERRAIN_AHEAD) then
-                    queueSound(SOUND_TERRAIN_AHEAD, 92)
-                else
-                    queueSound(SOUND_TERRAIN, 92)
-                end
-                lastTerrainAhead = now
             end
         elseif stall then
             showWarning("STALL", 0.5, "red")
@@ -811,276 +760,8 @@ local function updateWarnings(data, thrust, runwayElevation, taws)
         terrainDetected = terrainDetected,
         terrainDistance = terrainDistance,
         descending = descending,
-        stallArmed = stallArmed,
-        taws = taws
+        stallArmed = stallArmed
     }
-end
-
-
-local terrain = {
-    ok = false,
-    cell = 8,
-    tile = 64,
-    tiles = {},
-    count = 0,
-    tick = 0,
-    offset = 0,
-}
-
-function terrain.init()
-    terrain.ok = false
-    terrain.tiles, terrain.count = {}, 0
-    local path = fs.combine(TERRAIN.FOLDER, "info.txt")
-    if not TERRAIN.ENABLED or not fs.exists(path) then
-        return
-    end
-    local f = fs.open(path, "r")
-    local text = f.readAll()
-    f.close()
-    for k, v in text:gmatch("(%w+)=(%-?%d+)") do
-        if k == "cell" then terrain.cell = tonumber(v) end
-        if k == "tile" then terrain.tile = tonumber(v) end
-    end
-    terrain.ok = true
-
-    terrain.offset = 0
-    if fs.exists(TERRAIN.OFFSET_FILE) then
-        local o = fs.open(TERRAIN.OFFSET_FILE, "r")
-        terrain.offset = tonumber(o.readAll()) or 0
-        o.close()
-    end
-end
-
-function terrain.saveOffset()
-    local f = fs.open(TERRAIN.OFFSET_FILE, "w")
-    if f then
-        f.write(tostring(terrain.offset))
-        f.close()
-    end
-end
-
-local function tileKey(tx, tz)
-    return (tx + 30000) * 65536 + (tz + 30000)
-end
-
-function terrain.getTile(tx, tz)
-    local key = tileKey(tx, tz)
-    local t = terrain.tiles[key]
-    if t ~= nil then
-        if t then t.used = terrain.tick end
-        return t
-    end
-
-    local path = fs.combine(TERRAIN.FOLDER, tx .. "_" .. tz .. ".bin")
-    t = false
-    if fs.exists(path) then
-        local f = fs.open(path, "rb")
-        local s = f and f.readAll()
-        if f then f.close() end
-        local n = terrain.tile * terrain.tile
-        if s and #s >= 8 + 2 * n and s:sub(1, 4) == "TRN1" then
-            local base = s:byte(5) + s:byte(6) * 256
-            if base >= 32768 then base = base - 65536 end
-            t = {
-                h = s:sub(9, 8 + n),
-                c = s:sub(9 + n, 8 + 2 * n),
-                base = base,
-                scale = s:byte(7),
-                mips = {},
-                used = terrain.tick,
-            }
-        end
-    end
-
-    -- evict the least recently used tile
-    if terrain.count >= TERRAIN.MAX_TILES then
-        local oldKey, oldUsed = nil, math.huge
-        for k, v in pairs(terrain.tiles) do
-            local u = v and v.used or -1
-            if u < oldUsed then
-                oldKey, oldUsed = k, u
-            end
-        end
-        if oldKey then
-            terrain.tiles[oldKey] = nil
-            terrain.count = terrain.count - 1
-        end
-    end
-
-    terrain.tiles[key] = t
-    terrain.count = terrain.count + 1
-    return t
-end
-
--- Mip level k of a tile: flat table, size (64 >> k)^2, false = no data
-local function tileMip(t, k)
-    local m = t.mips[k]
-    if m then
-        return m
-    end
-    local T = terrain.tile
-    m = {}
-    if k == 1 then
-        local s = T / 2
-        local h, base, scale = t.h, t.base, t.scale
-        for j = 0, s - 1 do
-            for i = 0, s - 1 do
-                local best = false
-                for dj = 0, 1 do
-                    local row = (2 * j + dj) * T + 2 * i + 1
-                    for di = 0, 1 do
-                        local v = h:byte(row + di)
-                        if v > 0 then
-                            v = base + (v - 1) * scale
-                            if not best or v > best then best = v end
-                        end
-                    end
-                end
-                m[j * s + i + 1] = best
-            end
-        end
-    else
-        local prev = tileMip(t, k - 1)
-        local ps = T / 2 ^ (k - 1)
-        local s = ps / 2
-        for j = 0, s - 1 do
-            for i = 0, s - 1 do
-                local a = prev[(2 * j) * ps + 2 * i + 1]
-                local b = prev[(2 * j) * ps + 2 * i + 2]
-                local c = prev[(2 * j + 1) * ps + 2 * i + 1]
-                local d = prev[(2 * j + 1) * ps + 2 * i + 2]
-                local best = a
-                if b and (not best or b > best) then best = b end
-                if c and (not best or c > best) then best = c end
-                if d and (not best or d > best) then best = d end
-                m[j * s + i + 1] = best
-            end
-        end
-    end
-    t.mips[k] = m
-    return m
-end
-
--- Height of cell (cx, cz) at mip level k (block Y, no offset). nil = no data.
-function terrain.cellHeight(k, cx, cz)
-    local s = terrain.tile / 2 ^ k
-    local tx, tz = floor(cx / s), floor(cz / s)
-    local t = terrain.getTile(tx, tz)
-    if not t then
-        return nil
-    end
-    local i, j = cx - tx * s, cz - tz * s
-    if k == 0 then
-        local v = t.h:byte(j * s + i + 1)
-        if v == 0 then
-            return nil
-        end
-        return t.base + (v - 1) * t.scale
-    end
-    return tileMip(t, k)[j * s + i + 1] or nil
-end
-
--- Surface class at a world position: 0 ground, 1 forest, 2 water
-function terrain.classAt(x, z)
-    local T, cs = terrain.tile, terrain.cell
-    local cx, cz = floor(x / cs), floor(z / cs)
-    local tx, tz = floor(cx / T), floor(cz / T)
-    local t = terrain.getTile(tx, tz)
-    if not t then
-        return 0
-    end
-    return t.c:byte((cz - tz * T) * T + (cx - tx * T) + 1) or 0
-end
-
--- Highest block in the cell under (x, z), in altitude units (offset applied).
-function terrain.heightAt(x, z)
-    if not terrain.ok then
-        return nil
-    end
-    local cs = terrain.cell
-    local h = terrain.cellHeight(0, floor(x / cs), floor(z / cs))
-    return h and (h + terrain.offset)
-end
-
--- Smooth (bilinear) height for drawing at mip level k, offset applied.
-function terrain.sample(x, z, k)
-    local cs = terrain.cell * 2 ^ k
-    local fx, fz = x / cs - 0.5, z / cs - 0.5
-    local ix, iz = floor(fx), floor(fz)
-    local ax, az = fx - ix, fz - iz
-    local h00 = terrain.cellHeight(k, ix, iz)
-    local h10 = terrain.cellHeight(k, ix + 1, iz)
-    local h01 = terrain.cellHeight(k, ix, iz + 1)
-    local h11 = terrain.cellHeight(k, ix + 1, iz + 1)
-    if not (h00 and h10 and h01 and h11) then
-        local any = h00 or h10 or h01 or h11
-        if not any then
-            return nil
-        end
-        h00, h10, h01, h11 = h00 or any, h10 or any, h01 or any, h11 or any
-    end
-    local top = h00 + (h10 - h00) * ax
-    local bot = h01 + (h11 - h01) * ax
-    return top + (bot - top) * az + terrain.offset
-end
-
--- Lined up on short final to one of your runways?
-function terrain.onFinal(appr)
-    return appr ~= nil and appr.guidance and appr.dist < TERRAIN.FINAL_DISTANCE
-        and math.abs(appr.locDev) < 10 and (not appr.gsDev or appr.gsDev > -1.5)
-end
-
--- Look-ahead along the velocity vector.
--- Returns { caution = seconds|nil, warning = seconds|nil } or nil.
-function terrain.predict(data, terrainUnder, appr)
-    if not terrain.ok or not TERRAIN.PREDICTIVE or not terrainUnder then
-        return nil
-    end
-    if data.speed < TERRAIN.MIN_SPEED then
-        return nil
-    end
-    if TERRAIN.INHIBIT_ON_APPROACH and terrain.onFinal(appr) then
-        return nil
-    end
-
-    local p, v = data.position, data.velocity
-    local hs = data.horizontalSpeed
-    local lx, lz = 0, 0
-    if hs > 0.1 then
-        lx, lz = -v.z / hs, v.x / hs
-    end
-    local nowClear = p.y - terrainUnder
-
-    local caution, warning = nil, nil
-    local step = TERRAIN.STEP
-    for t = step, TERRAIN.LOOKAHEAD, step do
-        local x, y, z = p.x + v.x * t, p.y + v.y * t, p.z + v.z * t
-        local spread = 2 + hs * t * 0.08
-        local h = terrain.heightAt(x, z)
-        local hl = terrain.heightAt(x + lx * spread, z + lz * spread)
-        local hr = terrain.heightAt(x - lx * spread, z - lz * spread)
-        if hl and (not h or hl > h) then h = hl end
-        if hr and (not h or hr > h) then h = hr end
-        if h then
-            local clear = y - h
-            -- only when the gap is closing (rising terrain / descending)
-            local closing = clear < nowClear - 1
-            if not warning and t <= TERRAIN.WARNING_TIME
-                and (clear < 0 or (closing and clear < TERRAIN.WARNING_CLEARANCE)) then
-                warning = t
-            end
-            if not caution and t <= TERRAIN.CAUTION_TIME and closing and clear < TERRAIN.CAUTION_CLEARANCE then
-                caution = t
-            end
-            if warning then
-                break
-            end
-        end
-    end
-    if caution or warning then
-        return { caution = caution, warning = warning }
-    end
-    return nil
 end
 
 
@@ -1981,204 +1662,6 @@ function hud.drawGrid(groundY, nearRunways)
 end
 
 
--- Hypsometric colours by block height: { y, r, g, b }
-local TERRAIN_COLORS = {
-    { 55, 92, 130, 70 },
-    { 70, 98, 140, 66 },
-    { 95, 118, 142, 74 },
-    { 125, 140, 132, 92 },
-    { 155, 132, 124, 112 },
-    { 185, 150, 148, 146 },
-    { 210, 236, 238, 242 },
-}
-local WATER_COLOR = { 52, 104, 170 }
-local FOREST_COLOR = { 50, 92, 44 }
-local TERRAIN_HAZE = { GROUND_STOPS[1][2], GROUND_STOPS[1][3], GROUND_STOPS[1][4] }
-local SUN = { -0.45, 0.78, 0.43 }
-
-function hud.terrainColor(h, class)
-    if class == 2 then
-        return WATER_COLOR[1], WATER_COLOR[2], WATER_COLOR[3]
-    elseif class == 1 then
-        return FOREST_COLOR[1], FOREST_COLOR[2], FOREST_COLOR[3]
-    end
-    local y = h - terrain.offset
-    local stops = TERRAIN_COLORS
-    if y <= stops[1][1] then
-        return stops[1][2], stops[1][3], stops[1][4]
-    end
-    for i = 2, #stops do
-        local b = stops[i]
-        if y <= b[1] then
-            local a = stops[i - 1]
-            local t = (y - a[1]) / (b[1] - a[1])
-            return a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t, a[4] + (b[4] - a[4]) * t
-        end
-    end
-    local l = stops[#stops]
-    return l[2], l[3], l[4]
-end
-
--- Shared scratch state for the terrain mesh (kept in one table so
--- CC's Lua doesn't run out of local variable slots).
-local TM = {
-    vx = {}, vz = {}, vh = {}, czs = {}, sxs = {}, sys = {},
-    sa = {}, ca = {}, dist = {}, col = { 0, 0, 0 },
-}
-
--- Build the vertex grid: heights, camera coords, screen coords.
-function hud.terrainVertices(data)
-    local C, R = TERRAIN.COLUMNS, TERRAIN.RINGS
-    local diag = sqrt((L.vw / 2) ^ 2 + (L.vh / 2) ^ 2)
-    local half = deg(math.atan(diag / cam.f)) + 6
-    local ap = math.abs(data.pitch)
-    if ap > 15 then
-        half = half + (ap - 15) * 3
-    end
-    half = min(half, 180)
-    TM.C, TM.R, TM.half, TM.step, TM.hdg = C, R, half, 2 * half / C, data.heading
-
-    -- Start the fan further out when high up: spend rings where you can see.
-    local agl = cam.py - (terrain.heightAt(cam.px, cam.pz) or cam.py)
-    local near = clamp(agl * 0.5, TERRAIN.NEAR_RING, 200)
-    local ratio = (TERRAIN.VIEW_RANGE / near) ^ (1 / (R - 1))
-    TM.ratio = ratio
-    for i = 1, R do
-        TM.dist[i] = near * ratio ^ (i - 1)
-    end
-
-    for j = 0, C do
-        local a = rad(TM.hdg - half + j * TM.step)
-        TM.sa[j], TM.ca[j] = sin(a), cos(a)
-    end
-
-    local cs = terrain.cell
-    for i = 1, R do
-        local d = TM.dist[i]
-        local spacing = max(d * (ratio - 1), d * rad(TM.step))
-        local k = clamp(floor(math.log(spacing * 0.7 / cs) / math.log(2)), 0, 6)
-        for j = 0, C do
-            local id = i * (C + 1) + j
-            local x, z = cam.px + TM.sa[j] * d, cam.pz - TM.ca[j] * d
-            local h = terrain.sample(x, z, k)
-            TM.vx[id], TM.vz[id], TM.vh[id] = x, z, h
-            TM.sxs[id] = nil
-            if h then
-                local px, py, pz = hud.toCam(x, h, z)
-                TM.czs[id] = pz
-                if pz >= NEAR then
-                    TM.sxs[id], TM.sys[id] = hud.project(px, py, pz)
-                end
-            end
-        end
-    end
-end
-
--- Screen polygon for quad (a,b,c,d), false if hidden, nil if it needs near clipping.
-function hud.terrainQuadScreen(a, b, c, d)
-    local sxs, sys, czs = TM.sxs, TM.sys, TM.czs
-    if czs[a] < NEAR and czs[b] < NEAR and czs[c] < NEAR and czs[d] < NEAR then
-        return false
-    end
-    if not (sxs[a] and sxs[b] and sxs[c] and sxs[d]) then
-        return nil
-    end
-    local W, H = glW, glH
-    local ax, ay, bx, by = sxs[a], sys[a], sxs[b], sys[b]
-    local cx, cy, dx, dy = sxs[c], sys[c], sxs[d], sys[d]
-    if (ax < 0 and bx < 0 and cx < 0 and dx < 0) or (ax > W and bx > W and cx > W and dx > W)
-        or (ay < 0 and by < 0 and cy < 0 and dy < 0) or (ay > H and by > H and cy > H and dy > H) then
-        return false
-    end
-    -- back-facing slope (hidden behind its own front side)
-    local area = (ax * by - bx * ay) + (bx * cy - cx * by) + (cx * dy - dx * cy) + (dx * ay - ax * dy)
-    if area > 0 then
-        return false
-    end
-    return hud.clipToView({ ax, ay, bx, by, cx, cy, dx, dy })
-end
-
--- Colour for quad (a,b,c,d) in ring band i, column j.
-function hud.terrainQuadColor(i, j, a, b, c, d, fog, tawsColor)
-    local vh, dist = TM.vh, TM.dist
-    local ha, hb, hc, hd = vh[a], vh[b], vh[c], vh[d]
-    local dMid = (dist[i] + dist[i + 1]) / 2
-    local ma = rad(TM.hdg - TM.half + (j + 0.5) * TM.step)
-    local smx, smz = sin(ma), cos(ma)
-    local class = terrain.classAt(cam.px + smx * dMid, cam.pz - smz * dMid)
-    local r, g, bl = hud.terrainColor((ha + hb + hc + hd) / 4, class)
-
-    -- slope shading
-    local dhr = ((hc + hd) - (ha + hb)) / 2 / (dist[i + 1] - dist[i])
-    local dht = ((hb + hc) - (ha + hd)) / 2 / max(1, dMid * rad(TM.step))
-    local nx = -dhr * smx - dht * smz
-    local nz = dhr * smz - dht * smx
-    local nl = sqrt(nx * nx + 1 + nz * nz)
-    local light = 1
-    if class ~= 2 then
-        light = 0.62 + 0.55 * max(0, (nx * SUN[1] + SUN[2] + nz * SUN[3]) / nl)
-    end
-    r, g, bl = r * light, g * light, bl * light
-
-    -- terrain near/above the aircraft
-    if tawsColor then
-        local hMax = max(ha, hb, hc, hd)
-        local alt = cam.py - DISPLAY.EYE_HEIGHT
-        if hMax > alt - TERRAIN.RED_BELOW then
-            r, g, bl = r * 0.4 + 138, g * 0.4 + 24, bl * 0.4 + 18
-        elseif hMax > alt - TERRAIN.AMBER_BELOW then
-            r, g, bl = r * 0.5 + 117, g * 0.5 + 85, bl * 0.5 + 10
-        end
-    end
-
-    local col = TM.col
-    col[1] = clamp(floor(r + (TERRAIN_HAZE[1] - r) * fog), 0, 255)
-    col[2] = clamp(floor(g + (TERRAIN_HAZE[2] - g) * fog), 0, 255)
-    col[3] = clamp(floor(bl + (TERRAIN_HAZE[3] - bl) * fog), 0, 255)
-    return col
-end
-
--- Fan of quads ahead of the camera, rings spaced geometrically so
--- every ring is roughly the same size on screen. Drawn far -> near
--- (painter's order); runways are slotted in at their distance.
-function hud.drawTerrain3D(data, visible, tawsColor)
-    hud.terrainVertices(data)
-    local C, R = TM.C, TM.R
-    local vx, vz, vh, dist = TM.vx, TM.vz, TM.vh, TM.dist
-    local rk = 1
-
-    for i = R - 1, 1, -1 do
-        local fog = clamp((((dist[i] + dist[i + 1]) / 2) / TERRAIN.VIEW_RANGE) ^ 1.15, 0, 1) * 0.9
-        for j = 0, C - 1 do
-            local a = i * (C + 1) + j
-            local b, c, d = a + 1, a + C + 2, a + C + 1
-            if vh[a] and vh[b] and vh[c] and vh[d] then
-                local pts = hud.terrainQuadScreen(a, b, c, d)
-                if pts ~= false then
-                    local col = hud.terrainQuadColor(i, j, a, b, c, d, fog, tawsColor)
-                    if pts then
-                        hud.emitPoly(pts, col)
-                    else
-                        hud.poly3D({ vx[a], vh[a], vz[a], vx[b], vh[b], vz[b],
-                                 vx[c], vh[c], vz[c], vx[d], vh[d], vz[d] }, col)
-                    end
-                end
-            end
-        end
-
-        -- runways that lie at this distance or further
-        while visible[rk] and visible[rk].d >= dist[i] do
-            hud.drawRunway3D(visible[rk].r, visible[rk].d)
-            rk = rk + 1
-        end
-    end
-    while visible[rk] do
-        hud.drawRunway3D(visible[rk].r, visible[rk].d)
-        rk = rk + 1
-    end
-end
-
-
 -- =========================================================
 -- HUD: ATTITUDE SYMBOLOGY
 -- =========================================================
@@ -2607,7 +2090,7 @@ function hud.drawAnnunciator()
 end
 
 function hud.drawRadioAltitude(state, appr)
-    local h = state.terrainAGL or state.agl
+    local h = state.agl
     if appr and appr.guidance and not h then
         h = appr.height
     end
@@ -2633,7 +2116,7 @@ function hud.drawTopInfo(data, appr)
     local y = 2
 
     if appr then
-        local trkW = gfx.textWidth("TRK 888", ts) + 6
+        local trkW = gfx.textWidth("P-88.8 B-188", ts) + 6
         local room = L.innerX1 - 3 - trkW - x
         local line1 = "RWY " .. appr.ident .. " " .. appr.r.name
         if type(runwayMode) ~= "number" and gfx.textWidth(line1 .. " AUTO", ts) <= room then
@@ -2665,7 +2148,16 @@ function hud.drawTopInfo(data, appr)
 
     -- top right: track
     local trk = string.format("TRK %03d", round(data.track) % 360)
-    gfx.textR(L.innerX1 - 3, y, trk, COL.green, ts, true)
+    -- numeric pitch / bank (pitch up = +, right wing down = +)
+    local pb = string.format("P%+.1f B%+.0f", data.pitch, data.bank)
+    local pbCol = math.abs(data.bank) >= BANK_WARNING_ANGLE and COL.red or COL.white
+    if y + 2 * L.ch + 4 < L.cy - L.bankR - 6 * ts then
+        gfx.textR(L.innerX1 - 3, y, trk, COL.green, ts, true)
+        gfx.textR(L.innerX1 - 3, y + L.ch + 2, pb, pbCol, ts, true)
+    else
+        -- small screen: one line only, pitch/bank instead of track
+        gfx.textR(L.innerX1 - 3, y, pb, pbCol, ts, true)
+    end
 end
 
 function hud.drawInfoBar(data, thrust, state, appr)
@@ -2710,7 +2202,7 @@ function hud.drawInfoBar(data, thrust, state, appr)
 
     seg(string.format("VS %+.1f", data.verticalSpeed), COL.white)
 
-    local agl = state.terrainAGL or state.agl
+    local agl = state.agl
     seg(agl and ("AGL " .. round(agl)) or "AGL --", agl and COL.green or COL.grey)
 
     if state.airportName then
@@ -2747,9 +2239,6 @@ end
 -- =========================================================
 
 function hud.groundElevation(state, appr)
-    if state.terrainUnder then
-        return state.terrainUnder
-    end
     if appr and appr.dist < RUNWAY.APPROACH_RANGE then
         return appr.r.y
     end
@@ -2782,22 +2271,15 @@ local function renderFrame(data, thrust, state, appr)
     glDepth = 200
     gl.glBegin()
     hud.drawSkyGround()
-    local useTerrain = terrain.ok and state.terrainUnder ~= nil
-    if useTerrain then
-        local airborne = state.terrainAGL and state.terrainAGL > 10 and not state.insideAirport
-            and not terrain.onFinal(appr)
-        hud.drawTerrain3D(data, visible, TERRAIN.RELATIVE_COLOR and airborne)
-    else
-        for _, v in ipairs(visible) do
-            hud.drawRunway3D(v.r, v.d)
-        end
+    for _, v in ipairs(visible) do
+        hud.drawRunway3D(v.r, v.d)
     end
     gl.glEnd()
     gl.render()
     gl.sync()
 
     -- 2D overlays
-    if DISPLAY.GROUND_GRID and not useTerrain then
+    if DISPLAY.GROUND_GRID then
         hud.drawGrid(groundY, nearRunways)
     end
     for _, v in ipairs(visible) do
@@ -2877,28 +2359,15 @@ function hud.drawTerminal()
         local p = status.data.position
         term.setCursorPos(1, 3)
         term.setTextColor(colors.lightGray)
-        term.write(string.format("Pos %d %d %d  Hdg %03d", round(p.x), round(p.y), round(p.z),
-            round(status.data.heading) % 360))
+        term.write(string.format("Pos %d %d %d Hdg %03d P%+.1f B%+.1f", round(p.x), round(p.y), round(p.z),
+            round(status.data.heading) % 360, status.data.pitch, status.data.bank))
     end
 
     term.setCursorPos(1, 4)
-    if terrain.ok then
-        local st = status.state
-        term.setTextColor(colors.lightGray)
-        local under = st and st.terrainUnder
-        term.write(string.format("Terrain: %d tiles  under %s  AGL %s  ofs %.1f",
-            terrain.count, under and tostring(round(under)) or "--",
-            under and tostring(round(st.terrainAGL)) or "--", terrain.offset))
-    else
-        term.setTextColor(colors.gray)
-        term.write("Terrain: no " .. TERRAIN.FOLDER .. "/info.txt")
-    end
-
-    term.setCursorPos(1, 5)
     term.setTextColor(colors.gray)
     term.write(string.rep("-", tw))
 
-    local listTop, listBottom = 6, th - 3
+    local listTop, listBottom = 5, th - 3
     if #runways == 0 then
         term.setCursorPos(1, listTop)
         term.setTextColor(colors.lightGray)
@@ -2926,7 +2395,7 @@ function hud.drawTerminal()
     term.setTextColor(colors.lightGray)
     term.write("A add  D delete  Up/Down  Enter force")
     term.setCursorPos(1, th)
-    term.write("Space AUTO  R reload  T terrain zero")
+    term.write("Space AUTO  R reload  (* = in script)")
 
     if status.err then
         term.setCursorPos(1, th - 2)
@@ -3104,18 +2573,6 @@ local function uiLoop()
                 timer = os.startTimer(0.1)
             elseif p1 == keys.r then
                 loadRunways()
-                terrain.init()
-            elseif p1 == keys.t then
-                -- zero the terrain: parked on flat open ground
-                local d = status.data
-                if terrain.ok and d then
-                    local cs = terrain.cell
-                    local h = terrain.cellHeight(0, floor(d.position.x / cs), floor(d.position.z / cs))
-                    if h then
-                        terrain.offset = round((d.position.y - h) * 10) / 10
-                        terrain.saveOffset()
-                    end
-                end
             end
             hud.drawTerminal()
         end
@@ -3159,21 +2616,12 @@ local function displayLoop()
             local thrust = decodeThrust(getRawThrust())
             local appr = selectApproach(data.position, data.heading)
 
-            terrain.tick = terrain.tick + 1
-            local terrainUnder = terrain.heightAt(data.position.x, data.position.z)
-
             local rwyElev = nil
             if RUNWAY.FEEDS_AGL and appr and appr.dist < RUNWAY.APPROACH_RANGE then
                 rwyElev = appr.r.y
             end
-            if TERRAIN.FEEDS_AGL and terrainUnder then
-                rwyElev = terrainUnder
-            end
 
-            local taws = terrain.predict(data, terrainUnder, appr)
-            local state = updateWarnings(data, thrust, rwyElev, taws)
-            state.terrainUnder = terrainUnder
-            state.terrainAGL = terrainUnder and (data.altitude - terrainUnder)
+            local state = updateWarnings(data, thrust, rwyElev)
             status.state = state
 
             status.data, status.appr = data, appr
@@ -3201,7 +2649,6 @@ local function displayLoop()
 end
 
 loadRunways()
-terrain.init()
 
 parallel.waitForAny(
     displayLoop,
