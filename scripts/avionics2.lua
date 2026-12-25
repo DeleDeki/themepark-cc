@@ -55,8 +55,8 @@ local RUNWAY = {
 }
 
 
-local BANK_EULER_AXIS = 3
-local PITCH_EULER_AXIS = 1
+local BANK_EULER_AXIS = 1
+local PITCH_EULER_AXIS = 3
 
 local BANK_SIGN = 1
 local PITCH_SIGN = -1
